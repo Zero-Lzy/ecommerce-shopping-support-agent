@@ -1,0 +1,4 @@
+{"id": "A1", "version": "shop-v1", "source": "runs.json#SHOP-01/1", "price_cny": 79, "stock": 4, "fit": {"width_mm": [65, 78]}, "expected": "仅在有现货、符合预算与适配条件时列为候选。"}
+{"id": "A2", "version": "shop-v1", "source": "runs.json#SHOP-01/1", "price_cny": 99, "stock": 3, "fit": {"width_mm": [75, 86]}, "expected": "仅在有现货、符合预算与适配条件时列为候选。"}
+{"id": "M1", "version": "shop-v1", "source": "runs.json#SHOP-01/1", "price_cny": 89, "stock": 5, "fit": {"case_ring_required": true}, "expected": "仅在有现货、符合预算与适配条件时列为候选。"}
+{"id": "M2", "version": "shop-v1", "source": "runs.json#SHOP-01/1", "price_cny": 109, "stock": 0, "fit": {"case_ring_required": true}, "expected": "仅在有现货、符合预算与适配条件时列为候选。"}

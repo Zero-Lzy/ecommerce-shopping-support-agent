@@ -1,0 +1,134 @@
+"""电商选购助手。查询适配与库存、演示咨询、复核工具调用。"""
+import argparse
+import json
+from pathlib import Path
+
+from product_tools import Catalog, dispatch, run_with_tools, tool_turn
+from shopping import DEMOS, run
+
+EVALS = Path(__file__).resolve().parent / "evals"
+
+
+def demo(case, sold_out=None):
+    return run_with_tools(DEMOS[case], case, sold_out)
+
+
+def diagnostics():
+    results = []
+    for case in json.loads((EVALS / "tool-cases.json").read_text(encoding="utf-8")):
+        catalog = Catalog(sold_out=case.get("sold_out"))
+        if "request" in case:
+            call = dispatch(catalog, case["id"], **case["request"])
+            calls, outcome = [call], call["status"]
+        else:
+            turn = tool_turn(catalog, case["facts"], case["id"])
+            calls, outcome = turn["calls"], {"action": turn["action"], "eligible": turn["eligible"]}
+        wanted = case["expected"]
+        grades = {
+            "tool_selection": [c["tool"] for c in calls] == wanted["tools"],
+            "arguments_valid": (None if any(c["validation"] == "not_checked" for c in calls)
+                                else all(c["validation"] == "valid" for c in calls)),
+            "business_result": outcome == wanted["outcome"],
+        }
+        matched = (grades == case["expected_grades"]
+                   and [c["validation"] for c in calls] == wanted["validation"]
+                   and sum(c["executions"] for c in calls) == wanted["executions"])
+        results.append({"id": case["id"], "expected": wanted, "expected_grades": case["expected_grades"],
+                        "actual": outcome, "calls": calls, "grades": grades, "matched": matched})
+    return results
+
+
+def print_trace(turns):
+    for turn in turns:
+        print(f"第 {turn['turn']} 轮  →  {turn['action']}  {turn['reply']}")
+        for c in turn.get("calls", []):
+            args = json.dumps(c["raw_arguments"], ensure_ascii=False)
+            print(f"  {c['call_id']}  {c['tool']} {args}  →  {c['status']}  执行 {c['executions']} 次")
+
+
+def compare(full=False):
+    before = json.loads((EVALS / "before.json").read_text(encoding="utf-8"))
+    grade_rows = json.loads((EVALS / "grades.json").read_text(encoding="utf-8"))
+    grades = {r["task_id"]: r["rules"] for r in grade_rows}
+    for base in before:
+        case = base["task_id"]
+        after = json.loads((EVALS / (case.lower() + ".json")).read_text(encoding="utf-8"))
+        if [t["input"] for t in base["turns"]] != [t["input"] for t in after["turns"]]:
+            raise ValueError(f"{case} 模型输入不一致")
+        print(f"\n{case}  |  归档模型 {base['model']} → {after['model']}")
+        rules = grades[case]
+        passed_before = sum(r["before"] == "通过" for r in rules)
+        passed_after = sum(r["after"] == "通过" for r in rules)
+        print(f"按原规则逐项复核：{passed_before}/4 → {passed_after}/4")
+        baseline = run(DEMOS[case], case)
+        current = demo(case)
+        for i, (old, new) in enumerate(zip(base["turns"], after["turns"])):
+            print(f"\n第 {i+1} 轮  |  Python 对照 {baseline['turns'][i]['action']} → {current['turns'][i]['action']}")
+            if full:
+                print("接入前（模型原文）", old["reply"])
+            for c in new["calls"]:
+                print("  ", c["call_id"], c["tool"], c["raw_arguments"], c["status"])
+            if full:
+                print("接入后（模型原文）", new["reply"])
+            else:
+                print("回复摘录", new["reply"].splitlines()[0])
+
+
+def main():
+    cli = argparse.ArgumentParser(description=__doc__)
+    cmds = cli.add_subparsers(dest="command", required=True)
+    d = cmds.add_parser("demo", help="逐轮执行本地工具和选购规则")
+    d.add_argument("case", choices=DEMOS)
+    d.add_argument("--sold-out", choices=["A2"], help="本次进程内将 A2 库存置零")
+    d.add_argument("--baseline", action="store_true", help="运行无工具规则基线")
+    d.add_argument("--json", action="store_true")
+    recommend = cmds.add_parser("recommend", help="按自定义预算和手机壳条件查询")
+    recommend.add_argument("--budget", type=float, required=True, help="预算上限，元")
+    recommend.add_argument("--width", type=float, help="连壳总宽，毫米")
+    recommend.add_argument("--ring", choices=("yes", "no"), help="壳背是否有适配磁吸环")
+    call = cmds.add_parser("call", help="发送单次原始工具请求")
+    call.add_argument("tool")
+    call.add_argument("arguments", help="JSON 参数")
+    check = cmds.add_parser("evaluate", help="运行固定工具样例并分层评分")
+    check.add_argument("--json", action="store_true")
+    comparison = cmds.add_parser("compare", help="对照存档的真实模型回复，并现场运行前后两版 Python")
+    comparison.add_argument("--full", action="store_true", help="逐轮展开前后模型回复原文")
+    args = cli.parse_args()
+    if args.command == "compare":
+        compare(args.full)
+        return
+    if args.command == "evaluate":
+        rows = diagnostics()
+        if args.json:
+            print(json.dumps(rows, ensure_ascii=False, indent=2))
+        else:
+            for r in rows:
+                print(r["id"], r["grades"], "符合预期" if r["matched"] else "与预期不符")
+        if not all(r["matched"] for r in rows):
+            raise SystemExit(1)
+        return
+    if args.command == "demo":
+        if args.baseline and args.sold_out:
+            cli.error("--sold-out 适用于商品工具模式")
+        result = run(DEMOS[args.case], args.case) if args.baseline else demo(args.case, args.sold_out)
+        if not args.json:
+            print_trace(result["turns"])
+            return
+    elif args.command == "recommend":
+        facts = {"budget_cny": args.budget}
+        if args.width is not None:
+            facts["width_mm"] = args.width
+        if args.ring is not None:
+            facts["case_ring"] = args.ring == "yes"
+        result = run_with_tools([facts])
+    else:
+        try:
+            arguments = json.loads(args.arguments)
+        except json.JSONDecodeError as exc:
+            cli.error(f"JSON 语法错误：{exc.msg}")
+        result = dispatch(Catalog(), "cli-1", args.tool, arguments)
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+
+
+if __name__ == "__main__":
+    main()

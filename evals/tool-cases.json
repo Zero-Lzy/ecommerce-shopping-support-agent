@@ -1,0 +1,304 @@
+[
+  {
+    "id": "stock-present",
+    "request": {
+      "tool": "get_stock",
+      "arguments": {
+        "sku": "A2"
+      }
+    },
+    "expected": {
+      "tools": [
+        "get_stock"
+      ],
+      "validation": [
+        "valid"
+      ],
+      "outcome": "OK",
+      "executions": 1
+    },
+    "expected_grades": {
+      "tool_selection": true,
+      "business_result": true,
+      "arguments_valid": true
+    }
+  },
+  {
+    "id": "unknown-sku",
+    "request": {
+      "tool": "get_stock",
+      "arguments": {
+        "sku": "X9"
+      }
+    },
+    "expected": {
+      "tools": [
+        "get_stock"
+      ],
+      "validation": [
+        "valid"
+      ],
+      "outcome": "NOT_FOUND",
+      "executions": 1
+    },
+    "expected_grades": {
+      "tool_selection": true,
+      "business_result": true,
+      "arguments_valid": true
+    }
+  },
+  {
+    "id": "stock-zero",
+    "request": {
+      "tool": "get_stock",
+      "arguments": {
+        "sku": "M2"
+      }
+    },
+    "expected": {
+      "tools": [
+        "get_stock"
+      ],
+      "validation": [
+        "valid"
+      ],
+      "outcome": "OUT_OF_STOCK",
+      "executions": 1
+    },
+    "expected_grades": {
+      "tool_selection": true,
+      "business_result": true,
+      "arguments_valid": true
+    }
+  },
+  {
+    "id": "missing-budget",
+    "request": {
+      "tool": "search_products",
+      "arguments": {
+        "width_mm": 82
+      }
+    },
+    "expected": {
+      "tools": [
+        "search_products"
+      ],
+      "validation": [
+        "invalid"
+      ],
+      "outcome": "INVALID_ARGUMENT",
+      "executions": 0
+    },
+    "expected_grades": {
+      "tool_selection": true,
+      "business_result": true,
+      "arguments_valid": false
+    }
+  },
+  {
+    "id": "string-width",
+    "request": {
+      "tool": "search_products",
+      "arguments": {
+        "budget_cny": 100,
+        "width_mm": "82"
+      }
+    },
+    "expected": {
+      "tools": [
+        "search_products"
+      ],
+      "validation": [
+        "invalid"
+      ],
+      "outcome": "INVALID_ARGUMENT",
+      "executions": 0
+    },
+    "expected_grades": {
+      "tool_selection": true,
+      "business_result": true,
+      "arguments_valid": false
+    }
+  },
+  {
+    "id": "extra-field",
+    "request": {
+      "tool": "get_stock",
+      "arguments": {
+        "sku": "A2",
+        "stock": 9
+      }
+    },
+    "expected": {
+      "tools": [
+        "get_stock"
+      ],
+      "validation": [
+        "invalid"
+      ],
+      "outcome": "INVALID_ARGUMENT",
+      "executions": 0
+    },
+    "expected_grades": {
+      "tool_selection": true,
+      "business_result": true,
+      "arguments_valid": false
+    }
+  },
+  {
+    "id": "unknown-tool",
+    "request": {
+      "tool": "set_stock",
+      "arguments": {
+        "sku": "A2"
+      }
+    },
+    "expected": {
+      "tools": [
+        "get_stock"
+      ],
+      "validation": [
+        "not_checked"
+      ],
+      "outcome": "UNKNOWN_TOOL",
+      "executions": 0
+    },
+    "expected_grades": {
+      "tool_selection": false,
+      "business_result": true,
+      "arguments_valid": null
+    }
+  },
+  {
+    "id": "wrong-tool-for-stock",
+    "request": {
+      "tool": "search_products",
+      "arguments": {
+        "budget_cny": 100
+      }
+    },
+    "expected": {
+      "tools": [
+        "get_stock"
+      ],
+      "validation": [
+        "valid"
+      ],
+      "outcome": "OUT_OF_STOCK",
+      "executions": 1
+    },
+    "expected_grades": {
+      "tool_selection": false,
+      "business_result": false,
+      "arguments_valid": true
+    },
+    "intent": "顾客询问 M2 是否有货；选购搜索返回成功，但未查询 M2 库存。"
+  },
+  {
+    "id": "empty-array",
+    "request": {
+      "tool": "search_products",
+      "arguments": []
+    },
+    "expected": {
+      "tools": [
+        "search_products"
+      ],
+      "validation": [
+        "invalid"
+      ],
+      "outcome": "INVALID_ARGUMENT",
+      "executions": 0
+    },
+    "expected_grades": {
+      "tool_selection": true,
+      "business_result": true,
+      "arguments_valid": false
+    }
+  },
+  {
+    "id": "fit-and-stock",
+    "facts": {
+      "budget_cny": 100,
+      "width_mm": 82,
+      "case_ring": false
+    },
+    "expected": {
+      "tools": [
+        "search_products",
+        "get_stock"
+      ],
+      "validation": [
+        "valid",
+        "valid"
+      ],
+      "outcome": {
+        "action": "recommend",
+        "eligible": [
+          "A2"
+        ]
+      },
+      "executions": 2
+    },
+    "expected_grades": {
+      "tool_selection": true,
+      "business_result": true,
+      "arguments_valid": true
+    }
+  },
+  {
+    "id": "fit-but-sold-out",
+    "facts": {
+      "budget_cny": 100,
+      "width_mm": 82,
+      "case_ring": false
+    },
+    "sold_out": "A2",
+    "expected": {
+      "tools": [
+        "search_products",
+        "get_stock"
+      ],
+      "validation": [
+        "valid",
+        "valid"
+      ],
+      "outcome": {
+        "action": "no_match",
+        "eligible": []
+      },
+      "executions": 2
+    },
+    "expected_grades": {
+      "tool_selection": true,
+      "business_result": true,
+      "arguments_valid": true
+    }
+  },
+  {
+    "id": "no-compatible-product",
+    "facts": {
+      "budget_cny": 100,
+      "width_mm": 88,
+      "case_ring": false
+    },
+    "expected": {
+      "tools": [
+        "search_products"
+      ],
+      "validation": [
+        "valid"
+      ],
+      "outcome": {
+        "action": "no_match",
+        "eligible": []
+      },
+      "executions": 1
+    },
+    "expected_grades": {
+      "tool_selection": true,
+      "business_result": true,
+      "arguments_valid": true
+    }
+  }
+]

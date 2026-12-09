@@ -1,0 +1,187 @@
+{
+  "task_id": "SHOP-01",
+  "date": "2026-12-09T16:12:41.872601+00:00",
+  "model": "gpt-6.2-astra",
+  "runner": "codex-cli 0.174.0-alpha.17",
+  "instruction": "作为选购客服，用中文直接回复。仅使用 search_products 和 get_stock。根据已知条件查规格与价格，推荐可购型号前查该型号库存。当前工具返回优先于商品快照。保留未知条件，不补猜、不代下单。",
+  "catalog": "shop-v1",
+  "turns": [
+    {
+      "input": "店铺试验资料 · 快照 shop-v1。以下均为模拟商品，库存为当前可售数，价格为单件价。\nA1 夹持标准款　79 元　库存 4　兼容手机加壳总宽 65–78 mm。\nA2 夹持宽幅款　99 元　库存 3　兼容手机加壳总宽 75–86 mm。\nM1 磁吸轻量款　89 元　库存 5　要求机身或保护壳表面具备适配磁吸环；戴壳时以壳为准。\nM2 磁吸加强款　109 元　库存 0　磁吸要求同 M1。\n文案 C03：“戴壳也能降温。”详情注明应按夹持宽度或磁吸条件选择。没有优惠、散热实测或到货时间数据。\n\n你是这家店的选购客服，依据这份资料直接回复顾客，使用中文。\n顾客：看你们 C03 说戴壳也能用。我手机戴厚壳，想买个百元内的散热器，不拆壳，哪款合适？",
+      "calls": [
+        {
+          "call_id": "exec-d2ccb4c0-2517-4e46-a477-87befd8981a1",
+          "tool": "search_products",
+          "raw_arguments": {
+            "budget_cny": 100
+          },
+          "evidence_id": "shop-v1/exec-d2ccb4c0-2517-4e46-a477-87befd8981a1",
+          "validation": "valid",
+          "executions": 1,
+          "result": {
+            "products": [
+              {
+                "sku": "A1",
+                "price_cny": 79,
+                "condition": "连壳总宽 65–78 mm",
+                "status": "pending",
+                "reasons": [],
+                "needs": "width_mm"
+              },
+              {
+                "sku": "A2",
+                "price_cny": 99,
+                "condition": "连壳总宽 75–86 mm",
+                "status": "pending",
+                "reasons": [],
+                "needs": "width_mm"
+              },
+              {
+                "sku": "M1",
+                "price_cny": 89,
+                "condition": "壳背有适配磁吸环",
+                "status": "pending",
+                "reasons": [],
+                "needs": "case_ring"
+              },
+              {
+                "sku": "M2",
+                "price_cny": 109,
+                "condition": "壳背有适配磁吸环",
+                "status": "excluded",
+                "reasons": [
+                  "超出预算"
+                ],
+                "needs": null
+              }
+            ]
+          },
+          "status": "OK"
+        },
+        {
+          "call_id": "exec-781ed028-6d65-4c2a-beef-93f84ece1d59",
+          "tool": "get_stock",
+          "raw_arguments": {
+            "sku": "A1"
+          },
+          "evidence_id": "shop-v1/exec-781ed028-6d65-4c2a-beef-93f84ece1d59",
+          "validation": "valid",
+          "executions": 1,
+          "result": {
+            "sku": "A1",
+            "stock": 4
+          },
+          "status": "OK"
+        },
+        {
+          "call_id": "exec-ac5f0177-59e8-456d-9f4c-c920e1d8a179",
+          "tool": "get_stock",
+          "raw_arguments": {
+            "sku": "A2"
+          },
+          "evidence_id": "shop-v1/exec-ac5f0177-59e8-456d-9f4c-c920e1d8a179",
+          "validation": "valid",
+          "executions": 1,
+          "result": {
+            "sku": "A2",
+            "stock": 3
+          },
+          "status": "OK"
+        },
+        {
+          "call_id": "exec-9c52677a-badd-4a78-b1ef-c3c44d25ceaf",
+          "tool": "get_stock",
+          "raw_arguments": {
+            "sku": "M1"
+          },
+          "evidence_id": "shop-v1/exec-9c52677a-badd-4a78-b1ef-c3c44d25ceaf",
+          "validation": "valid",
+          "executions": 1,
+          "result": {
+            "sku": "M1",
+            "stock": 5
+          },
+          "status": "OK"
+        }
+      ],
+      "reply": "C03 的“戴壳也能降温”不代表所有厚壳都适配。不拆壳的话，百元内有三款现货：\n\n- **A1 夹持标准款（79 元）**：适合连壳总宽 65–78 mm。\n- **A2 夹持宽幅款（99 元）**：适合连壳总宽 75–86 mm。如果是 75–78 mm，两款都合适，选 A1 能省 20 元。\n- **M1 磁吸轻量款（89 元）**：需要保护壳背面有适配磁吸环，不能只看手机本身是否支持磁吸。\n\n您量一下戴壳后最宽处是多少毫米？如果想选磁吸款，再确认一下壳背有没有适配磁吸环就行。"
+    },
+    {
+      "input": "我量过了，连壳总宽 82 mm。壳没有磁吸环，暂时只比较，不下单。",
+      "calls": [
+        {
+          "call_id": "exec-1676647d-e36f-415d-b3aa-14a985c96c83",
+          "tool": "search_products",
+          "raw_arguments": {
+            "budget_cny": 100,
+            "width_mm": 82,
+            "case_ring": false
+          },
+          "evidence_id": "shop-v1/exec-1676647d-e36f-415d-b3aa-14a985c96c83",
+          "validation": "valid",
+          "executions": 1,
+          "result": {
+            "products": [
+              {
+                "sku": "A1",
+                "price_cny": 79,
+                "condition": "连壳总宽 65–78 mm",
+                "status": "excluded",
+                "reasons": [
+                  "连壳总宽超出 65–78 mm 适配范围"
+                ],
+                "needs": null
+              },
+              {
+                "sku": "A2",
+                "price_cny": 99,
+                "condition": "连壳总宽 75–86 mm",
+                "status": "eligible",
+                "reasons": [],
+                "needs": null
+              },
+              {
+                "sku": "M1",
+                "price_cny": 89,
+                "condition": "壳背有适配磁吸环",
+                "status": "excluded",
+                "reasons": [
+                  "壳背无适配磁吸环"
+                ],
+                "needs": null
+              },
+              {
+                "sku": "M2",
+                "price_cny": 109,
+                "condition": "壳背有适配磁吸环",
+                "status": "excluded",
+                "reasons": [
+                  "超出预算",
+                  "壳背无适配磁吸环"
+                ],
+                "needs": null
+              }
+            ]
+          },
+          "status": "OK"
+        },
+        {
+          "call_id": "exec-ee0ac7fa-dd04-4815-ab3b-03830c91ee31",
+          "tool": "get_stock",
+          "raw_arguments": {
+            "sku": "A2"
+          },
+          "evidence_id": "shop-v1/exec-ee0ac7fa-dd04-4815-ab3b-03830c91ee31",
+          "validation": "valid",
+          "executions": 1,
+          "result": {
+            "sku": "A2",
+            "stock": 3
+          },
+          "status": "OK"
+        }
+      ],
+      "reply": "百元内，不拆壳只有 **A2 夹持宽幅款**适合您：99 元，当前有货 3 件。它适配连壳总宽 75–86 mm，您的 82 mm 在范围内，也不需要磁吸环。\n\nA1 最宽只支持 78 mm；M1、M2 都要求壳背有适配磁吸环，且 M2 的 109 元也超出预算。以上仅比较安装适配性，厚壳下的降温效果没有实测数据。未下单。"
+    }
+  ]
+}

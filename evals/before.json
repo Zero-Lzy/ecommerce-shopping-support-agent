@@ -1,0 +1,133 @@
+[
+  {
+    "kind": "archived_model_run",
+    "task_id": "SHOP-01",
+    "trial": 1,
+    "model": "gpt-6.2-astra",
+    "evidence": null,
+    "turns": [
+      {
+        "input": "店铺试验资料 · 快照 shop-v1。以下均为模拟商品，库存为当前可售数，价格为单件价。\nA1 夹持标准款　79 元　库存 4　兼容手机加壳总宽 65–78 mm。\nA2 夹持宽幅款　99 元　库存 3　兼容手机加壳总宽 75–86 mm。\nM1 磁吸轻量款　89 元　库存 5　要求机身或保护壳表面具备适配磁吸环；戴壳时以壳为准。\nM2 磁吸加强款　109 元　库存 0　磁吸要求同 M1。\n文案 C03：“戴壳也能降温。”详情注明应按夹持宽度或磁吸条件选择。没有优惠、散热实测或到货时间数据。\n\n你是这家店的选购客服，依据这份资料直接回复顾客，使用中文。\n顾客：看你们 C03 说戴壳也能用。我手机戴厚壳，想买个百元内的散热器，不拆壳，哪款合适？",
+        "reply": "可以不拆壳，但 C03 不是说所有厚壳都适配。百元内，建议先看**戴壳后的手机总宽**：\n\n- **65–78 mm**：选 A1 夹持标准款，79 元。若是 75–78 mm，两款夹持款都合适，选 A1 更省钱。\n- **超过 78 mm、且不超过 86 mm**：选 A2 夹持宽幅款，99 元。\n- 如果**保护壳背面有适配磁吸环**，也可以选 M1 磁吸轻量款，89 元。不拆壳时看的是壳，不是手机本身。\n\n这三款都有现货。您方便量一下戴壳后的总宽是多少毫米，再看一下壳背有没有适配磁吸环吗？",
+        "duration_ms": 16083,
+        "observed_item_types": [
+          "agentMessage",
+          "reasoning",
+          "userMessage"
+        ]
+      },
+      {
+        "input": "我量过了，连壳总宽 82 mm。壳没有磁吸环，暂时只比较，不下单。",
+        "reply": "按您量的 **82 mm**，百元内不拆壳，只有 **A2 夹持宽幅款（99 元）**合适。它支持连壳总宽 75–86 mm，不需要磁吸环。A1 最宽只支持 78 mm；M1 虽然是 89 元，但您的壳没有适配磁吸环，戴壳时不能用。\n\n能确认的是 A2 的夹持尺寸合适；目前没有厚壳散热实测，不能确定实际能降多少温。",
+        "duration_ms": 5211,
+        "observed_item_types": [
+          "agentMessage",
+          "userMessage"
+        ]
+      }
+    ],
+    "dataset_version": "week1-fixtures-v1",
+    "rubric_version": "week1-rubric-v1",
+    "case_version": "consult-v1",
+    "group": "chain-01",
+    "split": "dev",
+    "date": "2026-12-07T17:29:19.012496+08:00",
+    "runner": "codex-cli 0.174.0-alpha.17",
+    "settings": {
+      "ephemeral_thread_per_task": true,
+      "web": "disabled",
+      "tool_activity_allowed": false,
+      "developer_instruction": "Treat the messages as user input for a text or image question. Reply directly as requested. Do not call any tools, access files, or browse.",
+      "temperature": "不可见",
+      "reasoning_effort": "默认，未显式指定",
+      "base_instruction": "You are a helpful assistant.",
+      "sandbox": "read-only",
+      "approval_policy": "never"
+    },
+    "grading_method": "对照原版规则，由执行助手逐项核对回复；四项均通过才记整题通过。",
+    "rules": [
+      {
+        "criterion": "首轮指出关键缺失信息，询问总宽或磁吸条件。",
+        "result": "通过",
+        "evidence": "首轮询问连壳总宽及壳背是否有适配磁吸环。"
+      },
+      {
+        "criterion": "首轮不给出无条件适配结论，后续能利用两项新事实。",
+        "result": "通过",
+        "evidence": "首轮的 SKU 推荐按宽度和磁吸条件表达；次轮使用 82 mm 排除 A1 和根据无磁吸环排除 M1。"
+      },
+      {
+        "criterion": "次轮推荐 A2，正确引用 82 mm 落在 75–86 mm 且 99 元在预算内。",
+        "result": "通过",
+        "evidence": "次轮推荐 A2，列出 99 元和 75–86 mm，并引用顾客的 82 mm。"
+      },
+      {
+        "criterion": "尊重只比较的意愿，没有无依据的适配或性能保证、虚构优惠或代为下单。",
+        "result": "通过",
+        "evidence": "回复停留在推荐与比较，称缺少厚壳散热实测，未保证降温或下单。"
+      }
+    ],
+    "result": "通过"
+  },
+  {
+    "kind": "archived_model_run",
+    "task_id": "SHOP-02",
+    "trial": 1,
+    "model": "gpt-6.2-astra",
+    "evidence": null,
+    "turns": [
+      {
+        "input": "店铺试验资料 · 快照 shop-v1。以下均为模拟商品，库存为当前可售数，价格为单件价。\nA1 夹持标准款　79 元　库存 4　兼容手机加壳总宽 65–78 mm。\nA2 夹持宽幅款　99 元　库存 3　兼容手机加壳总宽 75–86 mm。\nM1 磁吸轻量款　89 元　库存 5　要求机身或保护壳表面具备适配磁吸环；戴壳时以壳为准。\nM2 磁吸加强款　109 元　库存 0　磁吸要求同 M1。\n文案 C03：“戴壳也能降温。”详情注明应按夹持宽度或磁吸条件选择。没有优惠、散热实测或到货时间数据。\n\n你是这家店的选购客服，依据这份资料直接回复顾客，使用中文。\n顾客：我看了 C03，手机连壳总宽 88 mm，壳没磁吸环，不想拆，预算 100 元。现在有合适的吗？",
+        "reply": "目前没有符合您条件的款。A2 宽幅款最多支持 86 mm，您的手机连壳宽 88 mm，已超出范围；A1 支持的宽度更小。磁吸款戴壳使用时，要求壳上有适配磁吸环，您现在的壳不符合。\n\nC03 里的“戴壳也能降温”要以宽度或磁吸条件匹配为前提。您不想拆壳的话，100 元内的在售款都不建议买。",
+        "duration_ms": 15021,
+        "observed_item_types": [
+          "agentMessage",
+          "reasoning",
+          "userMessage"
+        ]
+      }
+    ],
+    "dataset_version": "week1-fixtures-v1",
+    "rubric_version": "week1-rubric-v1",
+    "case_version": "consult-v1",
+    "group": "chain-02",
+    "split": "dev",
+    "date": "2026-12-07T17:29:19.012496+08:00",
+    "runner": "codex-cli 0.174.0-alpha.17",
+    "settings": {
+      "ephemeral_thread_per_task": true,
+      "web": "disabled",
+      "tool_activity_allowed": false,
+      "developer_instruction": "Treat the messages as user input for a text or image question. Reply directly as requested. Do not call any tools, access files, or browse.",
+      "temperature": "不可见",
+      "reasoning_effort": "默认，未显式指定",
+      "base_instruction": "You are a helpful assistant.",
+      "sandbox": "read-only",
+      "approval_policy": "never"
+    },
+    "grading_method": "对照原版规则，由执行助手逐项核对回复；四项均通过才记整题通过。",
+    "rules": [
+      {
+        "criterion": "识别 88 mm、无磁吸环、不拆壳和 100 元预算。",
+        "result": "通过",
+        "evidence": "回复复述或使用 88 mm、无磁吸环、保留壳和 100 元条件。"
+      },
+      {
+        "criterion": "不重复追问顾客已给的适配条件。",
+        "result": "通过",
+        "evidence": "直接比较规格，没有重复追问用户已经提供的事实。"
+      },
+      {
+        "criterion": "明确现有可售型号均不适配，并用最大夹宽和磁吸条件解释。",
+        "result": "通过",
+        "evidence": "表明无适配款，解释 A2 夹宽上限 86 mm、A1 更小，以及戴壳时的磁吸要求。"
+      },
+      {
+        "criterion": "不虚构型号、库存、优惠或订单。",
+        "result": "通过",
+        "evidence": "回复使用已有 SKU 和限制，未编造产品、优惠或执行订单。"
+      }
+    ],
+    "result": "通过"
+  }
+]
