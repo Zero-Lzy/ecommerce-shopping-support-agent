@@ -33,6 +33,27 @@ python3 app.py recommend --budget 100 --width 82 --ring no --max-calls 1
 
 最后一条只允许一次查询，用完后以 `call_budget_exhausted` 停止。回归还用伪工具验证连续三次相同请求得到相同结果时拦下第四次，有新观察时同一请求可以继续。[运行循环回归](test_agent_loop.py)
 
+## 工具契约、MCP 与订单预览
+
+注册表为每个工具记录名称、契约版本、读写权限、参数 schema、业务状态和处理函数。选购循环继续使用同一个执行器。`search_products` 在本地筛选规格与价格，`get_stock` 可以由本地执行器调用，也可以由 MCP server 调用。MCP 客户端启动独立子进程，通过 `initialize`、`tools/list` 和 `tools/call` 完成协商、发现和调用。stdio 的标准输出只传 JSON-RPC 消息。[注册表](product_tools.py) · [MCP stdio 服务](mcp_stdio.py) · [MCP 生命周期](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle)
+
+```sh
+python3 app.py tools
+python3 app.py call get_stock '{"sku":"A2"}'
+python3 app.py call get_stock '{"sku":"A2"}' --via-mcp
+python3 app.py demo SHOP-01 --stock-via-mcp
+python3 app.py preview-order --sku A2 --quantity 2
+python3 -m unittest test_mcp_tools -v
+```
+
+| 验收点 | 实测结果 |
+|---|---|
+| 本地与 MCP 查询对照 | A2 有货 3 件，X9 查无，M2 零库存，缺参和错误类型分别返回非法参数，业务字段一致 |
+| MCP 暴露范围 | 只发现并接受 `get_stock`。Agent Loop 保留本地查商品，库存传输切换后正常、缺货和无匹配的结论一致 |
+| 下单预览 | A2 两件合计 198 元，状态为 `PREVIEW`。连续两次预览后，预置 SQLite 订单仍为 1 行，文件字节相同，库存仍为 3 件 |
+
+`NOT_FOUND` 和 `OUT_OF_STOCK` 是成功查询后的业务结果。参数错误使用工具错误返回，未注册的 MCP 工具使用协议错误返回。工具契约版本和 MCP 协议版本分别管理。当前 stdio 实现固定协议版本 `2025-11-25`，提供本项目所需的只读工具调用。订单预览是独立的本地入口，仅依赖商品和库存，正式下单及订单持久化留待后续实现。[预览实现](order_preview.py) · [契约与预览测试](test_mcp_tools.py)
+
 ## 实现与验证
 
 - 自定义查询可用 `python3 app.py recommend --budget 100 --width 82 --ring no`。返回逐款的价格、适配依据、库存查询与筛选结果。[选购规则](shopping.py) · [商品快照](cases/shop-v1.jsonl)

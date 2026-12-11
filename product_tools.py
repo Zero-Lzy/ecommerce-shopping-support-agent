@@ -1,39 +1,65 @@
 """商品和库存的只读接口，以及供模型和离线演示共用的执行器。"""
 import json
 import re
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Callable
 
 from agent_loop import run_loop
 from shopping import CATALOG, assess_fit, decision, validate
 
-TOOLS = {
-    "search_products": {
-        "description": "按预算与已知适配条件筛选商品。返回逐款判断，候选库存须另查。未知宽度或磁吸条件请省略。",
-        "inputSchema": {
-            "type": "object", "additionalProperties": False, "required": ["budget_cny"],
-            "properties": {
-                "budget_cny": {"type": "number", "minimum": 0, "description": "人民币元"},
-                "width_mm": {"type": "number", "exclusiveMinimum": 0, "description": "连壳总宽，毫米"},
-                "case_ring": {"type": "boolean", "description": "保护壳背面有适配磁吸环"},
-            },
-        },
-    },
-    "get_stock": {
-        "description": "查询单个 SKU 的当前可售库存。区分有货、缺货和型号不存在。",
-        "inputSchema": {"type": "object", "additionalProperties": False, "required": ["sku"],
-                        "properties": {"sku": {"type": "string", "pattern": "^[A-Z][A-Z0-9-]*$"}}},
-    },
-}
-
-
-def validate_arguments(tool, arguments):
-    if type(arguments) is not dict:
-        raise ValueError("参数必须是 JSON 对象")
-    if tool == "search_products":
-        validate(arguments)
-        return
-    if set(arguments) != {"sku"} or not isinstance(arguments["sku"], str) or not re.fullmatch("[A-Z][A-Z0-9-]*", arguments["sku"]):
+def validate_stock(arguments):
+    if (set(arguments) != {"sku"} or not isinstance(arguments["sku"], str)
+            or not re.fullmatch("[A-Z][A-Z0-9-]*", arguments["sku"])):
         raise ValueError("需要唯一字段 sku，值为大写 SKU 字符串")
+
+
+@dataclass(frozen=True)
+class ToolSpec:
+    name: str
+    version: str
+    permission: str
+    description: str
+    input_schema: dict
+    output_statuses: tuple
+    validator: Callable[[dict], None]
+    handler: Callable[..., tuple]
+    exposed_via_mcp: bool = False
+
+    def model_schema(self):
+        return {"description": self.description, "inputSchema": self.input_schema}
+
+
+REGISTRY = {
+    spec.name: spec for spec in (
+        ToolSpec(
+            name="search_products", version="1.0.0", permission="read",
+            description="按预算与已知适配条件筛选商品。返回逐款判断，候选库存须另查。未知宽度或磁吸条件请省略。",
+            input_schema={
+                "type": "object", "additionalProperties": False, "required": ["budget_cny"],
+                "properties": {
+                    "budget_cny": {"type": "number", "minimum": 0, "description": "人民币元"},
+                    "width_mm": {"type": "number", "exclusiveMinimum": 0, "description": "连壳总宽，毫米"},
+                    "case_ring": {"type": "boolean", "description": "保护壳背面有适配磁吸环"},
+                },
+            },
+            output_statuses=("OK", "NOT_FOUND"),
+            validator=validate,
+            handler=lambda catalog, arguments: catalog.search_products(arguments),
+        ),
+        ToolSpec(
+            name="get_stock", version="1.0.0", permission="read",
+            description="查询单个 SKU 的当前可售库存。区分有货、缺货和型号不存在。",
+            input_schema={"type": "object", "additionalProperties": False, "required": ["sku"],
+                          "properties": {"sku": {"type": "string", "pattern": "^[A-Z][A-Z0-9-]*$"}}},
+            output_statuses=("OK", "NOT_FOUND", "OUT_OF_STOCK"),
+            validator=validate_stock,
+            handler=lambda catalog, arguments: catalog.get_stock(arguments),
+            exposed_via_mcp=True,
+        ),
+    )
+}
+TOOLS = {name: spec.model_schema() for name, spec in REGISTRY.items()}
 
 
 class Catalog:
@@ -61,20 +87,26 @@ class Catalog:
         return ("OK" if stock else "OUT_OF_STOCK"), {"sku": sku, "stock": stock}
 
 
-def dispatch(catalog, call_id, tool, arguments):
+def dispatch(catalog, call_id, tool, arguments, *, version=None):
     event = {"call_id": call_id, "tool": tool, "raw_arguments": arguments,
              "evidence_id": f"{catalog.version}/{call_id}", "validation": "not_checked",
              "executions": 0, "result": None, "status": "UNKNOWN_TOOL"}
-    if tool not in TOOLS:
+    spec = REGISTRY.get(tool)
+    if spec is None:
+        return event
+    if version is not None and version != spec.version:
+        event.update(status="UNSUPPORTED_TOOL_VERSION", result={"supported_version": spec.version})
         return event
     try:
-        validate_arguments(tool, arguments)
+        if type(arguments) is not dict:
+            raise ValueError("参数必须是 JSON 对象")
+        spec.validator(arguments)
     except ValueError as exc:
         event.update(validation="invalid", status="INVALID_ARGUMENT", result={"message": str(exc)})
         return event
     event.update(validation="valid", executions=1)
     try:
-        status, result = getattr(catalog, tool)(arguments)
+        status, result = spec.handler(catalog, arguments)
     except OSError:
         status, result = "TOOL_ERROR", {"message": "商品数据源暂不可用"}
     event.update(status=status, result=result)
@@ -107,21 +139,28 @@ def shopping_workflow(facts):
 DEFAULT_CALL_BUDGET = 8
 
 
-def tool_turn(catalog, facts, prefix, *, max_calls=DEFAULT_CALL_BUDGET):
+def tool_turn(catalog, facts, prefix, *, max_calls=DEFAULT_CALL_BUDGET, remote_stock=None):
     def execute(tool, arguments, attempt):
-        return dispatch(catalog, f"{prefix}-{attempt}", tool, arguments)
+        call_id = f"{prefix}-{attempt}"
+        if remote_stock is not None and tool == "get_stock":
+            try:
+                return remote_stock(call_id, arguments)
+            except OSError as exc:
+                return {"call_id": call_id, "tool": tool, "raw_arguments": arguments, "status": "TOOL_ERROR",
+                        "validation": "not_checked", "executions": None, "result": {"message": str(exc)}}
+        return dispatch(catalog, call_id, tool, arguments)
 
     result = run_loop(shopping_workflow(facts), execute, max_calls=max_calls)
     result.setdefault("facts", dict(facts))
     return result
 
 
-def run_with_tools(turns, task_id="custom", sold_out=None, *, max_calls=DEFAULT_CALL_BUDGET):
+def run_with_tools(turns, task_id="custom", sold_out=None, *, max_calls=DEFAULT_CALL_BUDGET, remote_stock=None):
     catalog = Catalog(sold_out=sold_out)
     facts, trace = {}, []
     for n, update in enumerate(turns, 1):
         facts.update(update)
-        result = tool_turn(catalog, facts, f"{task_id}-t{n}", max_calls=max_calls)
+        result = tool_turn(catalog, facts, f"{task_id}-t{n}", max_calls=max_calls, remote_stock=remote_stock)
         if trace and trace[-1]["state"] == "WAITING_FOR_USER":
             result["state_trace"].insert(0, {"state": "RESUMED", "from": trace[-1]["state"], "input": dict(update)})
         trace.append({"turn": n, "input": update, **result})

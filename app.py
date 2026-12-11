@@ -3,14 +3,23 @@ import argparse
 import json
 from pathlib import Path
 
-from product_tools import DEFAULT_CALL_BUDGET, Catalog, dispatch, run_with_tools, tool_turn
+from mcp_client import StockClient
+from order_preview import preview_order
+from product_tools import DEFAULT_CALL_BUDGET, REGISTRY, Catalog, dispatch, run_with_tools, tool_turn
 from shopping import DEMOS, run
 
 EVALS = Path(__file__).resolve().parent / "evals"
 
 
-def demo(case, sold_out=None, *, max_calls=DEFAULT_CALL_BUDGET):
-    return run_with_tools(DEMOS[case], case, sold_out, max_calls=max_calls)
+def run_shopping(turns, task_id, sold_out, max_calls, use_mcp):
+    if use_mcp:
+        with StockClient(sold_out) as server:
+            return run_with_tools(turns, task_id, sold_out, max_calls=max_calls, remote_stock=server.stock)
+    return run_with_tools(turns, task_id, sold_out, max_calls=max_calls)
+
+
+def demo(case, sold_out=None, *, max_calls=DEFAULT_CALL_BUDGET, use_mcp=False):
+    return run_shopping(DEMOS[case], case, sold_out, max_calls, use_mcp)
 
 
 def diagnostics():
@@ -46,7 +55,8 @@ def print_trace(turns):
             print(f"  状态流转  {states}  ({turn['stop_reason']})")
         for c in turn.get("calls", []):
             args = json.dumps(c["raw_arguments"], ensure_ascii=False)
-            print(f"  {c['call_id']}  {c['tool']} {args}  →  {c['status']}  执行 {c['executions']} 次")
+            count = "执行次数未知" if c["executions"] is None else f"执行 {c['executions']} 次"
+            print(f"  {c['call_id']}  {c['tool']} {args}  →  {c['status']}  {count}")
 
 
 def compare(full=False):
@@ -90,10 +100,17 @@ def main():
     recommend.add_argument("--width", type=float, help="连壳总宽，毫米")
     recommend.add_argument("--ring", choices=("yes", "no"), help="壳背是否有适配磁吸环")
     for command in (d, recommend):
+        command.add_argument("--stock-via-mcp", action="store_true", help="通过 MCP stdio 查询库存")
         command.add_argument("--max-calls", type=int, default=DEFAULT_CALL_BUDGET, help="每轮工具请求预算")
     call = cmds.add_parser("call", help="发送单次原始工具请求")
     call.add_argument("tool")
     call.add_argument("arguments", help="JSON 参数")
+    call.add_argument("--via-mcp", action="store_true", help="通过 MCP stdio 调用 get_stock")
+    call.add_argument("--version", help="要求的本地工具契约版本")
+    cmds.add_parser("tools", help="查看本地注册表及 MCP 暴露范围")
+    preview = cmds.add_parser("preview-order", help="根据商品快照生成只读订单预览")
+    preview.add_argument("--sku", required=True)
+    preview.add_argument("--quantity", type=int, default=1)
     check = cmds.add_parser("evaluate", help="运行固定工具样例并分层评分")
     check.add_argument("--json", action="store_true")
     comparison = cmds.add_parser("compare", help="对照存档的真实模型回复，并现场运行前后两版 Python")
@@ -115,9 +132,9 @@ def main():
             raise SystemExit(1)
         return
     if args.command == "demo":
-        if args.baseline and args.sold_out:
-            cli.error("--sold-out 适用于商品工具模式")
-        result = run(DEMOS[args.case], args.case) if args.baseline else demo(args.case, args.sold_out, max_calls=args.max_calls)
+        if args.baseline and (args.sold_out or args.stock_via_mcp):
+            cli.error("--sold-out 和 --stock-via-mcp 适用于商品工具模式")
+        result = run(DEMOS[args.case], args.case) if args.baseline else demo(args.case, args.sold_out, max_calls=args.max_calls, use_mcp=args.stock_via_mcp)
         if not args.json:
             print_trace(result["turns"])
             return
@@ -127,15 +144,30 @@ def main():
             facts["width_mm"] = args.width
         if args.ring is not None:
             facts["case_ring"] = args.ring == "yes"
-        result = run_with_tools([facts], max_calls=args.max_calls)
+        result = run_shopping([facts], "custom", None, args.max_calls, args.stock_via_mcp)
+    elif args.command == "tools":
+        result = [{"name": spec.name, "version": spec.version, "permission": spec.permission,
+                   "mcp": spec.exposed_via_mcp, "business_statuses": spec.output_statuses, **spec.model_schema()}
+                  for spec in REGISTRY.values()]
+    elif args.command == "preview-order":
+        result = preview_order(Catalog(), args.sku, args.quantity)
     else:
         try:
             arguments = json.loads(args.arguments)
         except json.JSONDecodeError as exc:
             cli.error(f"JSON 语法错误：{exc.msg}")
-        result = dispatch(Catalog(), "cli-1", args.tool, arguments)
+        if args.via_mcp:
+            if args.tool != "get_stock" or args.version is not None:
+                cli.error("--via-mcp 只提供 get_stock；工具版本由服务端注册表确定")
+            with StockClient() as server:
+                result = server.stock("cli-1", arguments)
+        else:
+            result = dispatch(Catalog(), "cli-1", args.tool, arguments, version=args.version)
     print(json.dumps(result, ensure_ascii=False, indent=2))
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except OSError as exc:
+        raise SystemExit(str(exc))
