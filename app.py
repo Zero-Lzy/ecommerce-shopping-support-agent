@@ -3,14 +3,14 @@ import argparse
 import json
 from pathlib import Path
 
-from product_tools import Catalog, dispatch, run_with_tools, tool_turn
+from product_tools import DEFAULT_CALL_BUDGET, Catalog, dispatch, run_with_tools, tool_turn
 from shopping import DEMOS, run
 
 EVALS = Path(__file__).resolve().parent / "evals"
 
 
-def demo(case, sold_out=None):
-    return run_with_tools(DEMOS[case], case, sold_out)
+def demo(case, sold_out=None, *, max_calls=DEFAULT_CALL_BUDGET):
+    return run_with_tools(DEMOS[case], case, sold_out, max_calls=max_calls)
 
 
 def diagnostics():
@@ -41,6 +41,9 @@ def diagnostics():
 def print_trace(turns):
     for turn in turns:
         print(f"第 {turn['turn']} 轮  →  {turn['action']}  {turn['reply']}")
+        if "state_trace" in turn:
+            states = " → ".join(step["state"] for step in turn["state_trace"])
+            print(f"  状态流转  {states}  ({turn['stop_reason']})")
         for c in turn.get("calls", []):
             args = json.dumps(c["raw_arguments"], ensure_ascii=False)
             print(f"  {c['call_id']}  {c['tool']} {args}  →  {c['status']}  执行 {c['executions']} 次")
@@ -86,6 +89,8 @@ def main():
     recommend.add_argument("--budget", type=float, required=True, help="预算上限，元")
     recommend.add_argument("--width", type=float, help="连壳总宽，毫米")
     recommend.add_argument("--ring", choices=("yes", "no"), help="壳背是否有适配磁吸环")
+    for command in (d, recommend):
+        command.add_argument("--max-calls", type=int, default=DEFAULT_CALL_BUDGET, help="每轮工具请求预算")
     call = cmds.add_parser("call", help="发送单次原始工具请求")
     call.add_argument("tool")
     call.add_argument("arguments", help="JSON 参数")
@@ -94,6 +99,8 @@ def main():
     comparison = cmds.add_parser("compare", help="对照存档的真实模型回复，并现场运行前后两版 Python")
     comparison.add_argument("--full", action="store_true", help="逐轮展开前后模型回复原文")
     args = cli.parse_args()
+    if args.command in ("demo", "recommend") and args.max_calls < 0:
+        cli.error("--max-calls 必须为非负整数")
     if args.command == "compare":
         compare(args.full)
         return
@@ -110,7 +117,7 @@ def main():
     if args.command == "demo":
         if args.baseline and args.sold_out:
             cli.error("--sold-out 适用于商品工具模式")
-        result = run(DEMOS[args.case], args.case) if args.baseline else demo(args.case, args.sold_out)
+        result = run(DEMOS[args.case], args.case) if args.baseline else demo(args.case, args.sold_out, max_calls=args.max_calls)
         if not args.json:
             print_trace(result["turns"])
             return
@@ -120,7 +127,7 @@ def main():
             facts["width_mm"] = args.width
         if args.ring is not None:
             facts["case_ring"] = args.ring == "yes"
-        result = run_with_tools([facts])
+        result = run_with_tools([facts], max_calls=args.max_calls)
     else:
         try:
             arguments = json.loads(args.arguments)

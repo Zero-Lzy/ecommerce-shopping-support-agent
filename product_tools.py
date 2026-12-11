@@ -3,6 +3,7 @@ import json
 import re
 from pathlib import Path
 
+from agent_loop import run_loop
 from shopping import CATALOG, assess_fit, decision, validate
 
 TOOLS = {
@@ -80,26 +81,19 @@ def dispatch(catalog, call_id, tool, arguments):
     return event
 
 
-def tool_turn(catalog, facts, prefix):
-    """离线控制器。调用日志与实时模型使用同一 dispatcher。"""
-    calls = []
-
-    def call(tool, arguments):
-        event = dispatch(catalog, f"{prefix}-{len(calls)+1}", tool, arguments)
-        calls.append(event)
-        return event
-
-    search = call("search_products", dict(facts))
+def shopping_workflow(facts):
+    """Advance the shopping rules only after the previous tool returns."""
+    search = yield "SEARCH_PRODUCTS", "search_products", dict(facts)
     if search["status"] not in ("OK", "NOT_FOUND"):
         return {"action": "invalid_input" if search["status"] == "INVALID_ARGUMENT" else "unavailable",
-                "reply": search["result"]["message"], "eligible": [], "calls": calls}
+                "reply": search["result"]["message"], "eligible": []}
     checks = []
     for product in search["result"]["products"]:
         check = dict(product)
         if check["status"] != "excluded":
-            stock = call("get_stock", {"sku": check["sku"]})
+            stock = yield "CHECK_STOCK", "get_stock", {"sku": check["sku"]}
             if stock["status"] not in ("OK", "OUT_OF_STOCK"):
-                return {"action": "unavailable", "reply": "库存查询未能确认，请稍后再比较。", "eligible": [], "calls": calls}
+                return {"action": "unavailable", "reply": "库存查询未能确认，请稍后再比较。", "eligible": []}
             check["stock"] = stock["result"]["stock"]
             if stock["status"] == "OUT_OF_STOCK":
                 check.update(status="excluded", needs=None, reasons=["库存为零"])
@@ -107,14 +101,28 @@ def tool_turn(catalog, facts, prefix):
     outcome = decision(facts, checks)
     if outcome["action"] == "no_match" and any(c.get("stock") == 0 for c in checks):
         outcome["reply"] = "符合适配条件的型号当前缺货，暂时没有可购款。"
-    return {**outcome, "calls": calls}
+    return outcome
 
 
-def run_with_tools(turns, task_id="custom", sold_out=None):
+DEFAULT_CALL_BUDGET = 8
+
+
+def tool_turn(catalog, facts, prefix, *, max_calls=DEFAULT_CALL_BUDGET):
+    def execute(tool, arguments, attempt):
+        return dispatch(catalog, f"{prefix}-{attempt}", tool, arguments)
+
+    result = run_loop(shopping_workflow(facts), execute, max_calls=max_calls)
+    result.setdefault("facts", dict(facts))
+    return result
+
+
+def run_with_tools(turns, task_id="custom", sold_out=None, *, max_calls=DEFAULT_CALL_BUDGET):
     catalog = Catalog(sold_out=sold_out)
     facts, trace = {}, []
     for n, update in enumerate(turns, 1):
         facts.update(update)
-        result = tool_turn(catalog, facts, f"{task_id}-t{n}")
+        result = tool_turn(catalog, facts, f"{task_id}-t{n}", max_calls=max_calls)
+        if trace and trace[-1]["state"] == "WAITING_FOR_USER":
+            result["state_trace"].insert(0, {"state": "RESUMED", "from": trace[-1]["state"], "input": dict(update)})
         trace.append({"turn": n, "input": update, **result})
     return {"task_id": task_id, "engine": "offline-tools-v2", "catalog": catalog.version, "turns": trace}
