@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 from mcp_client import StockClient
+from order_cli import add_order_commands, run_order_command
 from order_preview import preview_order
 from product_tools import DEFAULT_CALL_BUDGET, REGISTRY, Catalog, dispatch, run_with_tools, tool_turn
 from shopping import DEMOS, run
@@ -115,7 +116,14 @@ def main():
     check.add_argument("--json", action="store_true")
     comparison = cmds.add_parser("compare", help="对照存档的真实模型回复，并现场运行前后两版 Python")
     comparison.add_argument("--full", action="store_true", help="逐轮展开前后模型回复原文")
+    add_order_commands(cmds)
     args = cli.parse_args()
+    if args.command == "orders":
+        result, exit_code = run_order_command(args)
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        if exit_code:
+            raise SystemExit(exit_code)
+        return
     if args.command in ("demo", "recommend") and args.max_calls < 0:
         cli.error("--max-calls 必须为非负整数")
     if args.command == "compare":

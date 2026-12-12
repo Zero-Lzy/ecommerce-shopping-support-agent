@@ -1,0 +1,28 @@
+{
+  "source": {
+    "scenarios": "https://github.com/sierra-research/tau2-bench/blob/main/data/tau2/domains/retail/tasks.json",
+    "policy": "https://github.com/sierra-research/tau2-bench/blob/main/data/tau2/domains/retail/policy.md",
+    "adaptation": "Independent fixtures inspired by Retail tasks 16 and 30. Order IDs, dates, SKUs and the 30/7-day return windows are project simulation data."
+  },
+  "initial_active_policy": "returns-v1",
+  "policies": {
+    "returns-v1": {
+      "cancel_status": "pending",
+      "return_status": "delivered",
+      "return_window_days": 30,
+      "terms": "待处理订单可申请取消。已送达订单自送达起 30 天内可申请退货。"
+    },
+    "returns-v2": {
+      "cancel_status": "pending",
+      "return_status": "delivered",
+      "return_window_days": 7,
+      "terms": "待处理订单可申请取消。已送达订单自送达起 7 天内可申请退货。"
+    }
+  },
+  "orders": [
+    {"id": "RETAIL-PENDING", "sku": "A1", "status": "pending", "policy_version": "returns-v1"},
+    {"id": "RETAIL-PROCESSED", "sku": "A2", "status": "processed", "policy_version": "returns-v1"},
+    {"id": "RETAIL-DELIVERED-V1", "sku": "A2", "status": "delivered", "delivered_on": "2026-01-01", "policy_version": "returns-v1"},
+    {"id": "RETAIL-DELIVERED-V2", "sku": "M1", "status": "delivered", "delivered_on": "2026-01-01", "policy_version": "returns-v2"}
+  ]
+}

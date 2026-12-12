@@ -52,7 +52,42 @@ python3 -m unittest test_mcp_tools -v
 | MCP 暴露范围 | 只发现并接受 `get_stock`。Agent Loop 保留本地查商品，库存传输切换后正常、缺货和无匹配的结论一致 |
 | 下单预览 | A2 两件合计 198 元，状态为 `PREVIEW`。连续两次预览后，预置 SQLite 订单仍为 1 行，文件字节相同，库存仍为 3 件 |
 
-`NOT_FOUND` 和 `OUT_OF_STOCK` 是成功查询后的业务结果。参数错误使用工具错误返回，未注册的 MCP 工具使用协议错误返回。工具契约版本和 MCP 协议版本分别管理。当前 stdio 实现固定协议版本 `2025-11-25`，提供本项目所需的只读工具调用。订单预览是独立的本地入口，仅依赖商品和库存，正式下单及订单持久化留待后续实现。[预览实现](order_preview.py) · [契约与预览测试](test_mcp_tools.py)
+`NOT_FOUND` 和 `OUT_OF_STOCK` 是成功查询后的业务结果。参数错误使用工具错误返回，未注册的 MCP 工具使用协议错误返回。工具契约版本和 MCP 协议版本分别管理。当前 stdio 实现固定协议版本 `2025-11-25`，提供本项目所需的只读工具调用。订单预览是独立的本地入口，仅依赖商品和库存，预览与下面的 SQLite 模拟提交是独立入口。[预览实现](order_preview.py) · [契约与预览测试](test_mcp_tools.py)
+
+## SQLite 检查点与历史政策
+
+**事务保证一次提交的整体性。** 提交本地模拟订单时，订单、最新检查点和审计事件在同一事务里完成。中途退出后只能看到上一份完整状态。SQLite 的应用检查点保存状态和下一步，SQLite 自己的 WAL checkpoint 则负责数据库页的维护。此示例使用 SQLite 默认日志模式。[SQLite 事务](https://www.sqlite.org/lang_transaction.html) · [SQLite WAL](https://www.sqlite.org/wal.html)
+
+**检查点回答“接下来做什么”，购买快照回答“当时确认了什么”。** 查询确认生成 `LOOKUP_RECORDED`，恢复进入 `AWAITING_CONFIRMATION`，明确确认才写入模拟订单并进入 `COMPLETED`。查询证据、商品、报价、展示文案和政策正文随草稿保存，订单会额外保存确认记录。现行政策变化后，待确认草稿需要重新报价，已有订单继续使用自己的购买快照。[LangGraph 持久化阅读](https://docs.langchain.com/oss/python/langgraph/persistence) · [SQLite 实现](order_store.py)
+
+```sh
+order_demo_dir=$(mktemp -d)
+order_db="$order_demo_dir/orders.sqlite3"
+python3 app.py orders --db "$order_db" seed
+python3 app.py orders --db "$order_db" start demo-a2 --sku A2 --quantity 2
+python3 app.py orders --db "$order_db" status demo-a2
+python3 app.py orders --db "$order_db" resume demo-a2
+python3 app.py orders --db "$order_db" confirm demo-a2 --expected-version 2 --confirm
+python3 app.py orders --db "$order_db" history demo-a2
+python3 app.py orders --db "$order_db" show ORDER-demo-a2
+```
+
+每条命令都启动新进程。测试额外在两个检查点后强制退出进程，并在写入订单到提交之间再注入一次故障。并发验证让两个进程提交同一个版本，只有一个通过。版本冲突时用 `status` 读取最新检查点。[恢复与事务测试](test_order_store.py)
+
+### 售后案例
+
+取 τ-Bench Retail 任务 16、30 的查单、待处理取消和已送达退货场景，使用本项目自建订单、SKU 和日期。30 天、7 天是本项目用来演示政策换版的规则。资格查询仅读取订单快照，本地模拟提交只写订单及其审计记录。 [固定案例与政策](cases/order-scenarios.json) · [τ-Bench Retail 任务](https://github.com/sierra-research/tau2-bench/blob/main/data/tau2/domains/retail/tasks.json) · [官方业务政策](https://github.com/sierra-research/tau2-bench/blob/main/data/tau2/domains/retail/policy.md)
+
+```sh
+python3 app.py orders --db "$order_db" set-policy returns-v2
+python3 app.py orders --db "$order_db" assess RETAIL-PENDING --action cancel --as-of 2026-01-16
+python3 app.py orders --db "$order_db" assess RETAIL-PROCESSED --action cancel --as-of 2026-01-16
+python3 app.py orders --db "$order_db" assess RETAIL-DELIVERED-V1 --action return --as-of 2026-01-16
+python3 app.py orders --db "$order_db" assess RETAIL-DELIVERED-V2 --action return --as-of 2026-01-16
+python3 -m unittest test_order_store -v
+```
+
+预期依次为允许申请取消、拒绝取消、退货资格通过、超过退货窗口。两个已送达订单均在第 15 天核对，按各自的 30 天和 7 天条款得到不同结果。
 
 ## 实现与验证
 
