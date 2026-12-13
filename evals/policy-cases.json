@@ -1,0 +1,12 @@
+[
+  {"id": "CURRENT-RETURN", "question": "A2 现在的退货期限是几天？", "sku": "A2",
+   "evidence": "policy/demo-shop/returns-v2/return", "excerpt": "7 天内可申请退货"},
+  {"id": "OLD-ORDER-RETURN", "question": "这笔旧单的退货期限是几天？", "order_id": "RETAIL-DELIVERED-V1",
+   "evidence": "order/RETAIL-DELIVERED-V1/returns-v1/return", "excerpt": "30 天内可申请退货"},
+  {"id": "CANCEL", "question": "什么状态可以取消订单？",
+   "evidence": "policy/demo-shop/returns-v2/cancel", "excerpt": "待处理订单可申请取消"},
+  {"id": "INSTALL", "question": "A2 如何安装和固定？", "sku": "A2", "width": 82,
+   "evidence": "manual/demo-shop/A2/rev1/mount", "excerpt": "先固定底座"},
+  {"id": "MATERIAL", "question": "M1 支臂是什么材质？", "sku": "M1", "ring": false,
+   "evidence": "copy/demo-shop/M1/rev1/material", "excerpt": "铝合金"}
+]

@@ -2,12 +2,16 @@
 import argparse
 import json
 from pathlib import Path
+import sqlite3
 
 from mcp_client import StockClient
 from order_cli import add_order_commands, run_order_command
 from order_preview import preview_order
+from order_store import DEMO_OWNER, OrderError, OrderStore
+from order_writes import OrderWrites
 from product_tools import DEFAULT_CALL_BUDGET, REGISTRY, Catalog, dispatch, run_with_tools, tool_turn
 from shopping import DEMOS, run
+from support_memory import SupportMemory
 
 EVALS = Path(__file__).resolve().parent / "evals"
 
@@ -21,6 +25,19 @@ def run_shopping(turns, task_id, sold_out, max_calls, use_mcp):
 
 def demo(case, sold_out=None, *, max_calls=DEFAULT_CALL_BUDGET, use_mcp=False):
     return run_shopping(DEMOS[case], case, sold_out, max_calls, use_mcp)
+
+
+def recommend_budget(args):
+    if args.budget is not None:
+        return args.budget
+    if args.preference_db is None:
+        raise OrderError("BUDGET_REQUIRED", "请提供 --budget 或 --preference-db。")
+    with OrderStore.open(args.preference_db) as store:
+        identity = OrderWrites(store, tenant=args.tenant, actor=args.actor)
+        record = SupportMemory(store, identity.identity, identity.clock).preference()
+    if record["status"] != "ACTIVE":
+        raise OrderError("BUDGET_REQUIRED", "当前用户没有有效预算偏好；请提供 --budget。")
+    return record["budget_fen"] / 100
 
 
 def diagnostics():
@@ -97,7 +114,10 @@ def main():
     d.add_argument("--baseline", action="store_true", help="运行无工具规则基线")
     d.add_argument("--json", action="store_true")
     recommend = cmds.add_parser("recommend", help="按自定义预算和手机壳条件查询")
-    recommend.add_argument("--budget", type=float, required=True, help="预算上限，元")
+    recommend.add_argument("--budget", type=float, help="本轮预算上限，元")
+    recommend.add_argument("--preference-db", help="未给本轮预算时读取当前用户保存的预算")
+    recommend.add_argument("--tenant", default=DEMO_OWNER["tenant"], help="本地模拟店铺身份")
+    recommend.add_argument("--actor", default=DEMO_OWNER["actor"], help="本地模拟用户身份")
     recommend.add_argument("--width", type=float, help="连壳总宽，毫米")
     recommend.add_argument("--ring", choices=("yes", "no"), help="壳背是否有适配磁吸环")
     for command in (d, recommend):
@@ -147,7 +167,10 @@ def main():
             print_trace(result["turns"])
             return
     elif args.command == "recommend":
-        facts = {"budget_cny": args.budget}
+        try:
+            facts = {"budget_cny": recommend_budget(args)}
+        except (OrderError, sqlite3.Error) as exc:
+            cli.error(str(exc))
         if args.width is not None:
             facts["width_mm"] = args.width
         if args.ring is not None:

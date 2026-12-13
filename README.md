@@ -76,7 +76,7 @@ python3 app.py orders --db "$order_db" show ORDER-demo-a2
 
 ### 售后案例
 
-取 τ-Bench Retail 任务 16、30 的查单、待处理取消和已送达退货场景，使用本项目自建订单、SKU 和日期。30 天、7 天是本项目用来演示政策换版的规则。资格查询仅读取订单快照，本地模拟提交只写订单及其审计记录。 [固定案例与政策](cases/order-scenarios.json) · [τ-Bench Retail 任务](https://github.com/sierra-research/tau2-bench/blob/main/data/tau2/domains/retail/tasks.json) · [官方业务政策](https://github.com/sierra-research/tau2-bench/blob/main/data/tau2/domains/retail/policy.md)
+取 τ-Bench Retail 任务 16、30 的查单、待处理取消和已送达退货场景，使用本项目自建订单、SKU 和日期。30 天、7 天是本项目用来演示政策换版的规则。资格查询仅读取订单快照，本地模拟交易只写 SQLite 订单、流水及审计记录。[固定案例与政策](cases/order-scenarios.json) · [τ-Bench Retail 任务](https://github.com/sierra-research/tau2-bench/blob/main/data/tau2/domains/retail/tasks.json) · [官方业务政策](https://github.com/sierra-research/tau2-bench/blob/main/data/tau2/domains/retail/policy.md)
 
 ```sh
 python3 app.py orders --db "$order_db" set-policy returns-v2
@@ -88,6 +88,87 @@ python3 -m unittest test_order_store -v
 ```
 
 预期依次为允许申请取消、拒绝取消、退货资格通过、超过退货窗口。两个已送达订单均在第 15 天核对，按各自的 30 天和 7 天条款得到不同结果。
+
+## 批准、幂等与模拟流水
+
+批准记录绑定店铺、用户、操作、订单或会话、整数分金额与有效期。下单还绑定检查点版本。首次执行时重新查归属、订单资格和剩余可退金额；重投时按店铺和请求键找到已保存结果，再核对用户与参数指纹。同键改变金额会返回 `IDEMPOTENCY_CONFLICT`。SQLite 在同一事务内提交业务状态、模拟流水和请求结果。[执行器](order_writes.py) · [AWS 幂等重试](https://aws.amazon.com/builders-library/making-retries-safe-with-idempotent-APIs/) · [SQLite 事务](https://www.sqlite.org/lang_transaction.html)
+
+以下使用本地演示身份和固定时钟，退款判定沿用订单的购买政策：
+
+```sh
+write_demo_dir=$(mktemp -d)
+write_db="$write_demo_dir/orders.sqlite3"
+orders_demo() { python3 app.py orders --db "$write_db" --demo-date 2026-01-16 "$@"; }
+
+orders_demo seed
+orders_demo start demo-a2 --sku A2 --quantity 2
+orders_demo resume demo-a2
+checkout_approval=$(orders_demo approve checkout demo-a2 --amount-fen 19800 --expected-version 2 --confirm |
+  python3 -c 'import json, sys; print(json.load(sys.stdin)["approval_id"])')
+orders_demo execute checkout demo-a2 --amount-fen 19800 --expected-version 2 --approval "$checkout_approval" --key checkout-demo
+
+orders_demo set-policy returns-v2
+refund_approval=$(orders_demo approve refund RETAIL-DELIVERED-V1 --amount-fen 3000 --confirm |
+  python3 -c 'import json, sys; print(json.load(sys.stdin)["approval_id"])')
+orders_demo execute refund RETAIL-DELIVERED-V1 --amount-fen 3000 --approval "$refund_approval" --key refund-demo
+orders_demo request refund-demo
+orders_demo ledger RETAIL-DELIVERED-V1
+python3 -m unittest test_order_writes -v
+```
+
+故障测试在首次退款提交后、返回前退出进程，再查请求键并重投 9 次。十次投递对应一条 3,000 分的模拟退款流水，后九次返回原结果。另有并发下单、同键异参、未确认、越权、过期和事务失败测试。命令行身份与时钟用于本地模拟，所有流水只写 SQLite。[故障与对账用例](test_order_writes.py)
+
+## 条款检索与证据引用
+
+先按店铺、SKU、适用政策和文档有效期筛选，再按关键词排序。旧订单使用自己的购买快照。上下文分别记录指令、权威状态、证据和当前提问各自的预算与裁剪原因，使用 UTF-8 字节数作为预算估算。Python 离线回复只引用已注入的条款。商品价格、库存和兼容条件由现有结构化工具核对。[检索与上下文实现](policy_evidence.py) · [商品资料样本](cases/support-documents.json)
+
+```sh
+evidence_dir=$(mktemp -d)
+evidence_db="$evidence_dir/orders.sqlite3"
+evidence_demo() { python3 app.py orders --db "$evidence_db" --demo-date 2026-01-16 "$@"; }
+
+evidence_demo seed
+evidence_demo set-policy returns-v2
+evidence_demo evidence 'A2 现在的退货期限是几天？' --sku A2
+evidence_demo evidence '这笔旧单的退货期限是几天？' --order-id RETAIL-DELIVERED-V1
+evidence_demo evidence 'A2 如何安装和固定？' --sku A2 --width 88
+evidence_demo evidence '退货期限是多少？' --evidence-budget 0
+evidence_demo evidence-eval > "$evidence_dir/report.json"
+python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["scores"])' "$evidence_dir/report.json"
+```
+
+| 同一组五题 | 召回命中 | 正确条款进入上下文 | 引用正确 |
+|---|---:|---:|---:|
+| 同店铺候选直接排序 | 5/5 | 3/5 | 3/5 |
+| 按适用范围筛选后排序 | 5/5 | 5/5 | 5/5 |
+
+问「A2 现在的退货期限」时，两版都能召回。直接排序时旧版先占用上下文，回复成了 30 天。范围过滤排除旧版本和已过期的活动文案后，当前售前答 7 天，对原订单仍答 30 天。把证据预算调成 0 时，可看到召回仍有结果，注入和引用均为空。[五道固定题](evals/policy-cases.json) · [检索对照与边界测试](test_policy_evidence.py)
+
+## 跨会话售后与购物偏好
+
+售后交接保存任务版本、已完成步骤、待办和购买条款证据 ID。新进程复核时重读订单快照，按复核日期评估退货资格。快照只承诺符合条件的退货，换货转人工复核。预算偏好按店铺和用户单独存储，包含来源、版本和有效期。删除会清空内容并保留版本，迟到的旧更新会收到版本冲突。交接页按需读取当前预算，选购命令优先使用本轮明示预算。[交接与偏好实现](support_memory.py)
+
+```sh
+handoff_dir=$(mktemp -d)
+handoff_db="$handoff_dir/orders.sqlite3"
+handoff_demo() { python3 app.py orders --db "$handoff_db" --demo-date 2026-01-16 "$@"; }
+
+handoff_demo seed
+handoff_demo preference set --budget-fen 10000 --expected-version 0
+handoff_demo handoff start exchange-a2 RETAIL-DELIVERED-V1
+
+handoff_demo set-policy returns-v2
+handoff_demo preference set --budget-fen 8500 --expected-version 1
+handoff_demo handoff review exchange-a2 --expected-version 1
+handoff_demo preference delete --expected-version 2
+handoff_demo handoff status exchange-a2
+handoff_demo preference get
+python3 app.py orders --db "$handoff_db" --actor bob preference get
+handoff_demo ledger RETAIL-DELIVERED-V1
+python3 -m unittest test_support_memory -v
+```
+
+每条命令都启动新进程。第一次交接是 `AWAITING_REVIEW`，恢复后是 `REVIEWED`。店铺政策换为 7 天后，送达第 15 天的旧单仍按 30 天条款评估并通过退货资格；晚于购买条款所载期限的复核返回 `OUTSIDE_RETURN_WINDOW`。复核读取更新后的 85 元偏好，删除后旧交接也只显示 `DELETED`，其他用户读到 `NOT_SET`。订单快照和退款流水保持原状。[跨进程验收](test_support_memory.py)
 
 ## 实现与验证
 

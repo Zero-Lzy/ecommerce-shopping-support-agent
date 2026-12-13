@@ -8,6 +8,8 @@ import sqlite3
 
 from order_preview import preview_order
 
+DEMO_OWNER = {"tenant": "demo-shop", "actor": "alice"}
+
 SCENARIOS = Path(__file__).resolve().parent / "cases" / "order-scenarios.json"
 SCHEMA = """
 BEGIN IMMEDIATE;
@@ -58,6 +60,11 @@ def require_row(row, code, message):
     return row
 
 
+def check_owner(purchase, owner):
+    if purchase.get("owner", DEMO_OWNER) != owner:
+        raise OrderError("FORBIDDEN", "此订单或会话不属于当前店铺与用户。")
+
+
 def purchase_snapshot(catalog, sku, quote, policy):
     product = catalog.products[sku]
     return {"quote": quote, "sku": product.copy(), "policy": policy,
@@ -105,7 +112,8 @@ class OrderStore:
                 sku = row["sku"]
                 preview = preview_order(catalog, sku, 1)["preview"]
                 policy = {"version": row["policy_version"], **cases["policies"][row["policy_version"]]}
-                snapshot = purchase_snapshot(catalog, sku, preview, policy)
+                snapshot = {**purchase_snapshot(catalog, sku, preview, policy),
+                            "owner": row.get("owner", DEMO_OWNER)}
                 self.db.execute(
                     """INSERT INTO orders (id, status, delivered_on, snapshot) VALUES (?, ?, ?, ?)
                        ON CONFLICT(id) DO NOTHING""",
@@ -146,13 +154,16 @@ class OrderStore:
         self.db.execute("INSERT INTO checkout_events VALUES (?, ?, ?, ?)",
                         (session_id, version, stage, encode(details)))
 
-    def start(self, session_id, catalog, sku, quantity):
+    def start(self, session_id, catalog, sku, quantity, *, owner=None):
         if not session_id.strip() or type(quantity) is not int or quantity < 1:
             raise OrderError("INVALID_ARGUMENT", "需要会话 ID 和正整数数量。")
+        owner = DEMO_OWNER if owner is None else owner
         with self.transaction():
             row = self.db.execute("SELECT * FROM checkout_sessions WHERE id = ?", (session_id,)).fetchone()
             if row is not None:
                 existing = self.checkpoint(row)
+                if existing["purchase"].get("owner", DEMO_OWNER) != owner:
+                    raise OrderError("FORBIDDEN", "此会话不属于当前店铺与用户。")
                 quote = existing["purchase"]["quote"]
                 if quote["sku"] != sku or quote["quantity"] != quantity:
                     raise OrderError("SESSION_EXISTS", "会话已绑定其他商品或数量，请使用新的会话 ID。")
@@ -160,7 +171,8 @@ class OrderStore:
             preview = preview_order(catalog, sku, quantity)
             if preview["status"] != "OK":
                 raise OrderError(preview["status"], "无法按请求的商品和数量生成草稿。")
-            details = {"purchase": purchase_snapshot(catalog, sku, preview["preview"], self.active_policy()),
+            purchase = purchase_snapshot(catalog, sku, preview["preview"], self.active_policy())
+            details = {"purchase": {**purchase, "owner": owner},
                        "stock_evidence": preview["stock_check"]}
             self.db.execute("INSERT INTO checkout_sessions VALUES (?, 1, 'LOOKUP_RECORDED', ?)",
                             (session_id, encode(details)))
@@ -190,23 +202,34 @@ class OrderStore:
             return state
 
     def confirm(self, session_id, expected_version, approved):
+        # Preserve the original demo command while using the same guarded executor.
+        from order_writes import OrderWrites
+
         if approved is not True:
             raise OrderError("CONFIRMATION_REQUIRED", "必须明确确认该订单草稿。")
-        with self.transaction():
-            state = self.load(session_id)
-            if expected_version != state["version"]:
-                raise OrderError("VERSION_CONFLICT", "检查点已变化，请读取最新状态。")
-            if state["stage"] != "AWAITING_CONFIRMATION":
-                raise OrderError("INVALID_STAGE", "只有待确认草稿可以提交。")
-            purchase = state["purchase"]
-            if purchase["policy"]["version"] != self.active_policy()["version"]:
-                raise OrderError("POLICY_CHANGED", "政策已更新，请用新会话获取并确认新的报价条款。")
-            order_id = "ORDER-" + session_id
-            snapshot = {**purchase, "confirmation": {"session_id": session_id, "version": expected_version,
-                                                     "explicit": True}}
-            self.db.execute("INSERT INTO orders (id, session_id, status, snapshot) VALUES (?, ?, ?, ?)",
-                            (order_id, session_id, "pending", encode(snapshot)))
-            return self.advance(state, "COMPLETED", order_id=order_id)
+        return OrderWrites(self).confirm_legacy(session_id, expected_version)
+
+    def confirmable(self, session_id, expected_version):
+        state = self.load(session_id)
+        if type(expected_version) is not int or expected_version != state["version"]:
+            raise OrderError("VERSION_CONFLICT", "检查点已变化，请读取最新状态。")
+        if state["stage"] != "AWAITING_CONFIRMATION":
+            raise OrderError("INVALID_STAGE", "只有待确认草稿可以提交。")
+        if state["purchase"]["policy"]["version"] != self.active_policy()["version"]:
+            raise OrderError("POLICY_CHANGED", "政策已更新，请用新会话获取并确认新的报价条款。")
+        return state
+
+    def _commit_checkout(self, state, approval_id):
+        session_id = state["session_id"]
+        order_id = "ORDER-" + session_id
+        snapshot = {
+            **state["purchase"],
+            "confirmation": {"session_id": session_id, "version": state["version"],
+                             "explicit": True, "approval_id": approval_id},
+        }
+        self.db.execute("INSERT INTO orders (id, session_id, status, snapshot) VALUES (?, ?, ?, ?)",
+                        (order_id, session_id, "pending", encode(snapshot)))
+        return self.advance(state, "COMPLETED", order_id=order_id)
 
     def order(self, order_id):
         row = self.db.execute("SELECT * FROM orders WHERE id = ?", (order_id,)).fetchone()

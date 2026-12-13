@@ -1,0 +1,29 @@
+[
+  {
+    "evidence_id": "manual/demo-shop/A2/rev1/mount",
+    "tenant": "demo-shop", "sku": "A2", "version": "rev1", "effective_from": "2026-01-01",
+    "source": "cases/support-documents.json#A2-installation",
+    "keywords": ["安装", "固定", "使用"],
+    "text": "安装 A2 时先固定底座，再将手机放入夹臂并锁紧。"
+  },
+  {
+    "evidence_id": "copy/demo-shop/M1/rev1/material",
+    "tenant": "demo-shop", "sku": "M1", "version": "rev1", "effective_from": "2026-01-01",
+    "source": "cases/support-documents.json#M1-material",
+    "keywords": ["材质", "材料"],
+    "text": "M1 商品说明标注支臂采用铝合金。"
+  },
+  {
+    "evidence_id": "copy/demo-shop/A2/promo/returns",
+    "tenant": "demo-shop", "sku": "A2", "version": "returns-v2", "policy": true,
+    "effective_from": "2026-01-01", "effective_until": "2026-01-08",
+    "source": "cases/support-documents.json#expired-promotion",
+    "keywords": ["退货期限", "退货"], "text": "活动页曾标注可在 14 天内申请退货。"
+  },
+  {
+    "evidence_id": "manual/other-shop/A2/rev1/mount",
+    "tenant": "other-shop", "sku": "A2", "version": "rev1", "effective_from": "2026-01-01",
+    "source": "cases/support-documents.json#other-shop",
+    "keywords": ["安装", "固定"], "text": "此店铺的 A2 先扣上夹臂，再安装专用底座。"
+  }
+]
