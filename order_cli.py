@@ -81,8 +81,9 @@ def add_order_commands(commands):
 
 def run_support_command(args, writes):
     command = args.order_command
+    search = PolicySearch(writes.store, writes.identity, strategy=args.orchestration,
+                          evidence_call_budget=args.evidence_call_budget)
     if command in ("evidence", "evidence-eval"):
-        search = PolicySearch(writes.store, writes.identity)
         as_of = writes.clock().date()
         if command == "evidence-eval":
             report = evaluate(search, as_of)
@@ -91,7 +92,7 @@ def run_support_command(args, writes):
         return search.answer(args.question, as_of, sku=args.sku, order_id=args.order_id,
                              width=args.width, ring=ring, evidence_budget=args.evidence_budget), 0
 
-    memory = SupportMemory(writes.store, writes.identity, writes.clock)
+    memory = SupportMemory(writes.store, writes.identity, writes.clock, evidence=search)
     if command == "handoff":
         if args.handoff_action == "start":
             return memory.start(args.task_id, args.order_id), 0

@@ -177,3 +177,4 @@ python3 -m unittest test_support_memory -v
 - `python3 -m unittest discover -v` 运行回归测试。
   `python3 app.py evaluate --json` 现场生成 12 个诊断用例的预期、实际和分层判分。[实跑证据与在线复跑](evals/README.md)
 - `python3 app.py evaluate --suite e2e` 批跑断点恢复、条款检索和业务规则的九道固定用例。默认每题三次，加 `--json` 获取原始轨迹与数据库差异，加 `--probes` 复现三种失败归因。[端到端评测卡和命令](evals/harness-card.md)
+- `python3 app.py evaluate --suite e2e --compare-strategies` 用同一批用例比较直接答复与证据复核。两种策略各通过 27/27 次，工具调用分别为 54 和 63 次。加 `--json` 获取逐题调用、首错和实测时延。[编排对照与预算回退命令](evals/orchestration-comparison.md)

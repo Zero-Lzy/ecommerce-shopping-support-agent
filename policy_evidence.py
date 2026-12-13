@@ -8,9 +8,12 @@ from urllib.parse import quote
 
 from order_store import DEMO_OWNER, OrderError, check_owner, encode
 from product_tools import Catalog, dispatch
+from tool_metrics import record_tool_call
 
 DOCUMENTS = Path(__file__).resolve().parent / "cases" / "support-documents.json"
 CONTEXT_BUDGETS = {"system": 160, "authoritative_state": 400, "evidence": 320, "recent_dialogue": 240}
+EVIDENCE_STRATEGIES = ("direct", "review")
+DEFAULT_EVIDENCE_CALL_BUDGET = 2
 
 
 @dataclass(frozen=True)
@@ -96,9 +99,13 @@ def render_reply(blocks):
 
 
 class PolicySearch:
-    def __init__(self, store, owner):
+    def __init__(self, store, owner, *, strategy="direct", evidence_call_budget=DEFAULT_EVIDENCE_CALL_BUDGET):
+        if strategy not in EVIDENCE_STRATEGIES or type(evidence_call_budget) is not int or evidence_call_budget < 1:
+            raise OrderError("INVALID_ARGUMENT", "需要有效的编排策略和至少 1 次证据查询预算。")
         self.store = store
         self.owner = owner
+        self.strategy = strategy
+        self.evidence_call_budget = evidence_call_budget
 
     def order(self, order_id):
         order = self.store.order(order_id)
@@ -122,6 +129,29 @@ class PolicySearch:
         if (not isinstance(question, str) or not question.strip() or type(as_of) is not date
                 or type(evidence_budget) is not int or evidence_budget < 0):
             raise OrderError("INVALID_ARGUMENT", "需要问题、日期和非负整数证据预算。")
+        draft = self.collect(question, as_of, sku, order_id, evidence_budget)
+        reply, citations = render_reply(draft["context"]["blocks"])
+        trace = {"strategy": self.strategy, "evidence_call_budget": self.evidence_call_budget, "evidence_calls": 1,
+                 "review": "not_requested", "draft_citations": citations}
+        if self.strategy == "review":
+            if self.evidence_call_budget == 1:
+                trace["review"] = "fallback"
+                trace["reason"] = "evidence_call_budget_exhausted"
+            else:
+                verified = self.collect(question, as_of, sku, order_id, evidence_budget)
+                verified_reply, verified_citations = render_reply(verified["context"]["blocks"])
+                original_evidence = draft["context"]["blocks"]["evidence"]["value"]
+                verified_evidence = verified["context"]["blocks"]["evidence"]["value"]
+                changed = verified["scope"] != draft["scope"] or verified_evidence != original_evidence
+                trace.update(evidence_calls=2, review="corrected" if changed else "confirmed")
+                draft, reply, citations = verified, verified_reply, verified_citations
+        structured = None
+        if self.owner["tenant"] == DEMO_OWNER["tenant"] and sku and not order_id:
+            structured = self.structured(sku, width, ring, catalog)
+        return {**draft, "citations": citations, "reply": reply, "structured": structured, "orchestration": trace}
+
+    def collect(self, question, as_of, sku, order_id, evidence_budget):
+        record_tool_call("retrieve_evidence")
         order = self.order(order_id) if order_id else None
         has_catalog = self.owner["tenant"] == DEMO_OWNER["tenant"]
         if order is not None:
@@ -143,12 +173,9 @@ class PolicySearch:
                 permitted.append(doc)
         matches = rank(question, permitted)
         blocks = assemble(state, matches, question, evidence_budget)
-        reply, citations = render_reply(blocks)
         return {"scope": state, "excluded": excluded,
                 "candidates": [{**asdict(doc), "score": score} for score, doc in matches],
-                "context": {"unit": "utf8_bytes_token_proxy", "blocks": blocks},
-                "citations": citations, "reply": reply,
-                "structured": self.structured(sku, width, ring, catalog) if has_catalog and sku and order is None else None}
+                "context": {"unit": "utf8_bytes_token_proxy", "blocks": blocks}}
 
     @staticmethod
     def excluded_reason(doc, state):

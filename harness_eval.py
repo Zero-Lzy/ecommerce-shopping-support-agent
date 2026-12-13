@@ -1,13 +1,19 @@
 """Repeatable end-to-end evaluation of the offline shopping and order CLI."""
 
+from collections import Counter
 from contextlib import closing
 from hashlib import sha256
 import json
 from pathlib import Path
 import sqlite3
+from statistics import median
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+from time import perf_counter
+
+from policy_evidence import DEFAULT_EVIDENCE_CALL_BUDGET, EVIDENCE_STRATEGIES
+from tool_metrics import METRICS_PREFIX
 
 ROOT = Path(__file__).resolve().parent
 SUITE = ROOT / "evals" / "harness-cases.json"
@@ -41,23 +47,33 @@ def partial_text(value):
 
 
 def invoke(args, db, config):
-    command = [sys.executable, "-B", "app.py", *args]
+    command = [sys.executable, "-B", "app.py", "--eval-metrics", "--orchestration", config["strategy"],
+               "--evidence-call-budget", str(config["evidence_call_budget"]), args[0]]
     if args[0] == "orders":
-        command[4:4] = ["--db", str(db), "--demo-date", config["demo_date"]]
+        command.extend(["--db", str(db), "--demo-date", config["demo_date"]])
+    command.extend(args[1:])
+    started = perf_counter()
     try:
         result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, encoding="utf-8",
                                 errors="replace", timeout=config["timeout_seconds"])
     except subprocess.TimeoutExpired as exc:
-        return {"status": "timeout", "reason": f"超过 {exc.timeout} 秒", "stdout": partial_text(exc.stdout),
+        return {"status": "timeout", "reason": f"超过 {exc.timeout} 秒", "duration_ms": (perf_counter() - started) * 1000,
+                "stdout": partial_text(exc.stdout),
                 "stderr": partial_text(exc.stderr)}
     except OSError as exc:
         return {"status": "error", "reason": str(exc)}
+    duration_ms = (perf_counter() - started) * 1000
+    lines = result.stderr.splitlines()
+    tool_calls = None
+    if lines and lines[-1].startswith(METRICS_PREFIX):
+        tool_calls = json.loads(lines.pop()[len(METRICS_PREFIX):])
+    telemetry = {"tool_calls": tool_calls, "duration_ms": duration_ms, "stderr": "\n".join(lines)}
     try:
         body = json.loads(result.stdout)
     except json.JSONDecodeError:
         return {"status": "error", "reason": "命令没有输出有效 JSON", "exit_code": result.returncode,
-                "stdout": result.stdout, "stderr": result.stderr}
-    return {"status": "finished", "exit_code": result.returncode, "body": body, "stderr": result.stderr}
+                "stdout": result.stdout, **telemetry}
+    return {"status": "finished", "exit_code": result.returncode, "body": body, **telemetry}
 
 
 def field(data, path):
@@ -168,7 +184,7 @@ def summarize(cases, rows, repeats):
             "statuses": counts, "by_case": by_case}
 
 
-def evaluate(*, repeats=None, case_id=None, probes=False):
+def configuration(repeats, case_id, probes, evidence_call_budget):
     suite = json.loads(SUITE.read_text(encoding="utf-8"))
     if repeats is not None and repeats < 1:
         raise ValueError("重复次数须为正整数。")
@@ -178,13 +194,84 @@ def evaluate(*, repeats=None, case_id=None, probes=False):
         raise ValueError("找不到匹配的评测用例。")
     config = {**suite["configuration"], "suite_version": suite["version"],
               "mode": "probes" if probes else "development", "repeats": repeats or suite["configuration"]["repeats"],
+              "evidence_call_budget": evidence_call_budget,
               "python": sys.version.split()[0], "sqlite": sqlite3.sqlite_version,
               "fixture_sha256": {str(path.relative_to(ROOT)): sha256(path.read_bytes()).hexdigest() for path in FIXTURES}}
     sources = sorted(path for path in ROOT.glob("*.py") if not path.name.startswith("test_"))
     config["source_sha256"] = sha256(b"\x00".join(path.read_bytes() for path in sources)).hexdigest()
+    return cases, config
+
+
+def evaluate(*, repeats=None, case_id=None, probes=False, strategy="direct", evidence_call_budget=DEFAULT_EVIDENCE_CALL_BUDGET):
+    cases, config = configuration(repeats, case_id, probes, evidence_call_budget)
+    config["strategy"] = strategy
     rows = [trial(case, index, config, probe=probes)
             for case in cases for index in range(1, config["repeats"] + 1)]
     return {"configuration": config, "summary": summarize(cases, rows, config["repeats"]), "trials": rows}
+
+
+def comparison_metrics(cases, rows, repeats):
+    summary = summarize(cases, rows, repeats)
+    measured = []
+    reviews = Counter()
+    failures = Counter()
+    for row in rows:
+        steps = row["trace"][2:]
+        calls = Counter(name for step in steps for name in (step.get("tool_calls") or []))
+        duration_ms = round(sum(step.get("duration_ms", 0) for step in steps), 2)
+        missing = sum(step.get("tool_calls") is None for step in steps)
+        row["metrics"] = {"tool_calls": sum(calls.values()), "tools": dict(calls), "duration_ms": duration_ms,
+                          "steps_without_tool_metrics": missing}
+        measured.append(calls)
+        for step in steps:
+            body = step.get("body")
+            if isinstance(body, dict) and "orchestration" in body:
+                reviews[body["orchestration"]["review"]] += 1
+        if row["failure"] is not None:
+            failure = row["failure"]
+            failures[row["id"], failure["step"], failure["reason"]] += 1
+    by_tool = Counter()
+    for calls in measured:
+        by_tool.update(calls)
+    for result in summary["by_case"]:
+        result["tool_calls"] = sum(row["metrics"]["tool_calls"] for row in rows if row["id"] == result["id"])
+    return {**summary, "tool_calls": sum(by_tool.values()), "tools": dict(by_tool), "review_outcomes": dict(reviews),
+            "steps_without_tool_metrics": sum(row["metrics"]["steps_without_tool_metrics"] for row in rows),
+            "median_trial_ms": round(median(row["metrics"]["duration_ms"] for row in rows), 2),
+            "failure_reasons": [{"id": key[0], "step": key[1], "reason": key[2], "count": count}
+                                for key, count in failures.items()]}
+
+
+def compare_strategies(*, repeats=None, case_id=None, evidence_call_budget=DEFAULT_EVIDENCE_CALL_BUDGET):
+    cases, config = configuration(repeats, case_id, False, evidence_call_budget)
+    config["mode"] = "strategy_comparison"
+    rows = {strategy: [] for strategy in EVIDENCE_STRATEGIES}
+    for case_number, case in enumerate(cases):
+        for index in range(1, config["repeats"] + 1):
+            order = EVIDENCE_STRATEGIES if (case_number + index) % 2 else EVIDENCE_STRATEGIES[::-1]
+            for strategy in order:
+                rows[strategy].append(trial(case, index, {**config, "strategy": strategy}))
+    strategies = {strategy: {"summary": comparison_metrics(cases, trials, config["repeats"]), "trials": trials}
+                  for strategy, trials in rows.items()}
+    failed_trials = {strategy: entry["summary"]["trials"]["total"] - entry["summary"]["trials"]["passed"]
+                     for strategy, entry in strategies.items()}
+    return {"configuration": config, "strategies": strategies, "failed_trials": failed_trials}
+
+
+def print_comparison(report):
+    for strategy, result in report["strategies"].items():
+        summary = result["summary"]
+        trials, cases = summary["trials"], summary["cases_all_passed"]
+        print(f"{strategy}  运行 {trials['passed']}/{trials['total']} ({trials['percent']:g}%)"
+              f"  用例全过 {cases['passed']}/{cases['total']}  工具调用 {summary['tool_calls']}"
+              f"  单次任务中位耗时 {summary['median_trial_ms']:g} ms")
+        for row in summary["by_case"]:
+            print(f"  {row['id']}  {row['passed']}/{row['total']}  工具调用 {row['tool_calls']}")
+        if summary["failure_reasons"]:
+            for failure in summary["failure_reasons"]:
+                print(f"  {failure['id']} / {failure['step']} / {failure['reason']}  ×{failure['count']}")
+        else:
+            print("  无失败")
 
 
 def print_summary(report):

@@ -7,6 +7,7 @@ from typing import Callable
 
 from agent_loop import run_loop
 from shopping import CATALOG, assess_fit, decision, validate
+from tool_metrics import record_tool_call
 
 def validate_stock(arguments):
     if (set(arguments) != {"sku"} or not isinstance(arguments["sku"], str)
@@ -88,6 +89,7 @@ class Catalog:
 
 
 def dispatch(catalog, call_id, tool, arguments, *, version=None):
+    record_tool_call(tool)
     event = {"call_id": call_id, "tool": tool, "raw_arguments": arguments,
              "evidence_id": f"{catalog.version}/{call_id}", "validation": "not_checked",
              "executions": 0, "result": None, "status": "UNKNOWN_TOOL"}

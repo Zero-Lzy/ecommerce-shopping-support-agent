@@ -24,11 +24,11 @@ SCHEMA = (
 
 
 class SupportMemory:
-    def __init__(self, store, owner, clock):
+    def __init__(self, store, owner, clock, *, evidence=None):
         self.store = store
         self.db = store.db
         self.scope = (owner["tenant"], owner["actor"])
-        self.evidence = PolicySearch(store, owner)
+        self.evidence = evidence if evidence is not None else PolicySearch(store, owner)
         self.clock = clock
 
     def _ensure_schema(self):
@@ -145,4 +145,4 @@ class SupportMemory:
                    WHERE tenant = ? AND actor = ? AND id = ?""",
                 (encode(review), *self.scope, task_id),
             )
-            return self.status(task_id)
+            return {**self.status(task_id), "orchestration": result["orchestration"]}

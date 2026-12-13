@@ -3,6 +3,7 @@ import argparse
 import json
 from pathlib import Path
 import sqlite3
+import sys
 
 import harness_eval
 from mcp_client import StockClient
@@ -10,9 +11,11 @@ from order_cli import add_order_commands, run_order_command
 from order_preview import preview_order
 from order_store import DEMO_OWNER, OrderError, OrderStore
 from order_writes import OrderWrites
+from policy_evidence import DEFAULT_EVIDENCE_CALL_BUDGET, EVIDENCE_STRATEGIES
 from product_tools import DEFAULT_CALL_BUDGET, REGISTRY, Catalog, dispatch, run_with_tools, tool_turn
 from shopping import DEMOS, run
 from support_memory import SupportMemory
+from tool_metrics import METRICS_PREFIX, capture_tool_calls
 
 EVALS = Path(__file__).resolve().parent / "evals"
 
@@ -108,6 +111,10 @@ def compare(full=False):
 
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("--orchestration", choices=EVIDENCE_STRATEGIES, default="direct", help="条款查询和交接的编排策略")
+    cli.add_argument("--evidence-call-budget", type=int, default=DEFAULT_EVIDENCE_CALL_BUDGET,
+                     help="每次条款问答由收集和审核共享的查询次数")
+    cli.add_argument("--eval-metrics", action="store_true", help=argparse.SUPPRESS)
     cmds = cli.add_subparsers(dest="command", required=True)
     d = cmds.add_parser("demo", help="逐轮执行本地工具和选购规则")
     d.add_argument("case", choices=DEMOS)
@@ -139,10 +146,24 @@ def main():
     check.add_argument("--case", help="仅运行指定的端到端用例")
     check.add_argument("--repeats", type=int, help="端到端用例的重复次数，默认 3")
     check.add_argument("--probes", action="store_true", help="仅运行三个故障对照用例")
+    check.add_argument("--compare-strategies", action="store_true", help="用同一题集对照直接答复与证据复核")
     comparison = cmds.add_parser("compare", help="对照存档的真实模型回复，并现场运行前后两版 Python")
     comparison.add_argument("--full", action="store_true", help="逐轮展开前后模型回复原文")
     add_order_commands(cmds)
     args = cli.parse_args()
+    if args.evidence_call_budget < 1:
+        cli.error("--evidence-call-budget 必须至少为 1。")
+    if args.eval_metrics:
+        with capture_tool_calls() as calls:
+            try:
+                run_cli(args, cli)
+            finally:
+                print(METRICS_PREFIX + json.dumps(calls), file=sys.stderr)
+    else:
+        run_cli(args, cli)
+
+
+def run_cli(args, cli):
     if args.command == "orders":
         result, exit_code = run_order_command(args)
         print(json.dumps(result, ensure_ascii=False, indent=2))
@@ -157,7 +178,18 @@ def main():
     if args.command == "evaluate":
         if args.suite == "e2e":
             try:
-                report = harness_eval.evaluate(repeats=args.repeats, case_id=args.case, probes=args.probes)
+                if args.compare_strategies:
+                    if args.probes:
+                        cli.error("--compare-strategies 使用固定题集，不能和 --probes 同时指定。")
+                    report = harness_eval.compare_strategies(repeats=args.repeats, case_id=args.case,
+                                                             evidence_call_budget=args.evidence_call_budget)
+                    if args.json:
+                        print(json.dumps(report, ensure_ascii=False, indent=2))
+                    else:
+                        harness_eval.print_comparison(report)
+                    raise SystemExit(int(any(report["failed_trials"].values())))
+                report = harness_eval.evaluate(repeats=args.repeats, case_id=args.case, probes=args.probes,
+                                               strategy=args.orchestration, evidence_call_budget=args.evidence_call_budget)
             except ValueError as exc:
                 cli.error(str(exc))
             if args.json:
@@ -166,8 +198,8 @@ def main():
                 harness_eval.print_summary(report)
             trials = report["summary"]["trials"]
             raise SystemExit(int(trials["passed"] != trials["total"]))
-        if args.case is not None or args.repeats is not None or args.probes:
-            cli.error("--case、--repeats 和 --probes 适用于 --suite e2e。")
+        if args.case is not None or args.repeats is not None or args.probes or args.compare_strategies:
+            cli.error("端到端评测选项适用于 --suite e2e。")
         rows = diagnostics()
         if args.json:
             print(json.dumps(rows, ensure_ascii=False, indent=2))
