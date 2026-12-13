@@ -176,3 +176,4 @@ python3 -m unittest test_support_memory -v
 - 模型选择工具并提交参数，Python 宿主校验后执行。商品工具核对价格与适配，库存工具核对可售量，调用结果按 `call_id` 回传。[工具契约](product_tools.py) · [模型适配器](model_session.py)
 - `python3 -m unittest discover -v` 运行回归测试。
   `python3 app.py evaluate --json` 现场生成 12 个诊断用例的预期、实际和分层判分。[实跑证据与在线复跑](evals/README.md)
+- `python3 app.py evaluate --suite e2e` 批跑断点恢复、条款检索和业务规则的九道固定用例。默认每题三次，加 `--json` 获取原始轨迹与数据库差异，加 `--probes` 复现三种失败归因。[端到端评测卡和命令](evals/harness-card.md)

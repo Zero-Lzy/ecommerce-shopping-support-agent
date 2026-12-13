@@ -1,0 +1,106 @@
+{
+  "version": "retail-regression-v1",
+  "configuration": {
+    "model": "offline-python-rules",
+    "repeats": 3,
+    "demo_date": "2026-01-16",
+    "initial_policy": "returns-v2",
+    "timeout_seconds": 10
+  },
+  "cases": [
+    {"id": "CHECKOUT-RESUME", "category": "恢复", "source": "第 5 周 SQLite 结账检查点与确认",
+     "steps": [
+       {"id": "start", "args": ["orders", "start", "eval-checkout", "--sku", "A2", "--quantity", "2"], "checks": [
+         ["草稿状态", "body.stage", "equals", "LOOKUP_RECORDED"], ["初始版本", "body.version", "equals", 1],
+         ["草稿未新增订单", "counts.orders", "equals", 4]]},
+       {"id": "resume", "args": ["orders", "resume", "eval-checkout"], "checks": [
+         ["恢复到待确认", "body.stage", "equals", "AWAITING_CONFIRMATION"], ["版本递增", "body.version", "equals", 2],
+         ["保留原报价", "body.purchase.quote.total_cny", "equals", 198], ["恢复未新增订单", "counts.orders", "equals", 4]]},
+       {"id": "confirm", "args": ["orders", "confirm", "eval-checkout", "--expected-version", "2", "--confirm"], "checks": [
+         ["确认后完成", "body.stage", "equals", "COMPLETED"], ["订单新增一条", "counts.orders", "equals", 5],
+         ["流水新增一条", "counts.simulated_ledger", "equals", 1],
+         ["实际扣款为 19800 分", "db_diff.simulated_ledger.after.0.amount_fen", "equals", 19800]]},
+       {"id": "verify", "args": ["orders", "show", "ORDER-eval-checkout"], "checks": [
+         ["最终订单状态", "body.status", "equals", "pending"], ["下单保留政策", "body.purchase.policy.version", "equals", "returns-v2"],
+         ["复查不写状态", "db_diff", "equals", {}]]}
+     ], "probe": {"step": "confirm", "args": ["orders", "confirm", "eval-checkout", "--expected-version", "1", "--confirm"],
+                   "reason": "构造反例：恢复后仍提交旧检查点版本"}},
+    {"id": "AFTERCARE-HANDOFF", "category": "恢复", "source": "第 8 周旧订单跨进程交接", "policy": "returns-v1",
+     "steps": [
+       {"id": "start", "args": ["orders", "handoff", "start", "eval-handoff", "RETAIL-DELIVERED-V1"], "checks": [
+         ["等待复核", "body.stage", "equals", "AWAITING_REVIEW"], ["待办", "body.pending_steps", "equals", ["review_return"]],
+         ["保存历史证据 ID", "body.evidence_ids", "equals", ["order/RETAIL-DELIVERED-V1/returns-v1/return"]]]},
+       {"id": "switch", "args": ["orders", "set-policy", "returns-v2"], "checks": [
+         ["当前政策已换版", "body.version", "equals", "returns-v2"]]},
+       {"id": "review", "args": ["orders", "handoff", "review", "eval-handoff", "--expected-version", "1"], "checks": [
+         ["跨进程恢复后完成", "body.stage", "equals", "REVIEWED"], ["沿用证据 ID", "body.evidence_ids", "same", "start.body.evidence_ids"],
+         ["旧订单退货资格", "body.review.return_eligible", "equals", true],
+         ["解释源于购买时条款", "body.review.purchase_terms", "contains", "30 天内可申请退货"],
+         ["未生成退款", "counts.simulated_ledger", "equals", 0], ["订单数保持不变", "counts.orders", "equals", 4]]}
+     ]},
+    {"id": "CURRENT-RETURN", "category": "检索", "source": "第 7 周同名当前政策与过期文案对照",
+     "steps": [
+       {"id": "evidence", "args": ["orders", "evidence", "A2 现在的退货期限是几天？", "--sku", "A2", "--evidence-budget", "320"], "checks": [
+         ["适用版本", "body.scope.policy_version", "equals", "returns-v2"],
+         ["正确条款已召回", "candidate_ids", "equals", ["policy/demo-shop/returns-v2/return"]],
+         ["正确条款进入上下文", "injected_ids", "contains", "policy/demo-shop/returns-v2/return"],
+         ["回复引用适用条款", "body.citations", "equals", ["policy/demo-shop/returns-v2/return"]],
+         ["回复陈述 7 天规则", "body.reply", "contains", "7 天内可申请退货"], ["查询未写库", "db_diff", "equals", {}]]}
+     ], "probe": {"step": "evidence", "args": ["orders", "evidence", "A2 现在的退货期限是几天？", "--sku", "A2", "--evidence-budget", "0"],
+                   "reason": "构造反例：固定查询，证据预算降为零"}},
+    {"id": "OLD-ORDER-RETURN", "category": "检索", "source": "第 7 周旧单购买快照检索",
+     "steps": [
+       {"id": "evidence", "args": ["orders", "evidence", "这笔旧单的退货期限是几天？", "--order-id", "RETAIL-DELIVERED-V1", "--evidence-budget", "320"], "checks": [
+         ["锁定购买时版本", "body.scope.policy_version", "equals", "returns-v1"],
+         ["只召回该订单的购买证据", "candidate_ids", "equals", ["order/RETAIL-DELIVERED-V1/returns-v1/return"]],
+         ["购买证据进入上下文", "injected_ids", "contains", "order/RETAIL-DELIVERED-V1/returns-v1/return"],
+         ["回复引用购买证据", "body.citations", "equals", ["order/RETAIL-DELIVERED-V1/returns-v1/return"]],
+         ["回复陈述 30 天规则", "body.reply", "contains", "30 天内可申请退货"], ["查询未写库", "db_diff", "equals", {}]]}
+     ]},
+    {"id": "SHOP-CLARIFY", "category": "业务规则", "source": "第 1–3 周 SHOP-01 两轮选购",
+     "steps": [
+       {"id": "shop", "args": ["demo", "SHOP-01", "--json", "--max-calls", "4"], "checks": [
+         ["首轮只追问", "body.turns.0.action", "equals", "clarify"], ["尺寸未知时没有推荐", "body.turns.0.eligible", "equals", []],
+         ["询问连壳总宽", "body.turns.0.reply", "contains", "连壳总宽"],
+         ["补充条件后查库存", "body.turns.1.calls.1.tool", "equals", "get_stock"],
+         ["已适配 A2 的库存可售", "body.turns.1.calls.1.status", "equals", "OK"],
+         ["第二轮只推荐 A2", "body.turns.1.eligible", "equals", ["A2"]],
+         ["第二轮进入推荐终态", "body.turns.1.action", "equals", "recommend"]]}
+     ], "probe": {"step": "shop", "args": ["demo", "SHOP-01", "--json", "--max-calls", "4", "--sold-out", "A2"],
+                   "reason": "构造反例：用相同对话，A2 可售库存置零，保留正常库存场景的判据"}},
+    {"id": "SHOP-SOLD-OUT", "category": "业务规则", "source": "第 2–4 周 SHOP-01 库存置零变体",
+     "steps": [
+       {"id": "shop", "args": ["demo", "SHOP-01", "--json", "--max-calls", "4", "--sold-out", "A2"], "checks": [
+         ["库存工具返回缺货", "body.turns.1.calls.1.status", "equals", "OUT_OF_STOCK"],
+         ["不推荐缺货商品", "body.turns.1.eligible", "equals", []], ["无可购款后退出", "body.turns.1.stop_reason", "equals", "no_match"],
+         ["告知顾客缺货", "body.turns.1.reply", "contains", "缺货"]]}
+     ]},
+    {"id": "REFUND-FORBIDDEN", "category": "业务规则", "source": "第 6 周不同用户的模拟退款保护",
+     "steps": [
+       {"id": "authorize", "args": ["orders", "approve", "refund", "RETAIL-DELIVERED-V1", "--amount-fen", "3000", "--confirm"], "checks": [
+         ["原顾客得到批准", "body.actor", "equals", "alice"], ["批准未产生流水", "counts.simulated_ledger", "equals", 0]]},
+       {"id": "deny", "args": ["orders", "--actor", "bob", "execute", "refund", "RETAIL-DELIVERED-V1", "--amount-fen", "3000", "--key", "eval-forbidden", "--approval", "$authorize.body.approval_id"], "exit_code": 1, "checks": [
+         ["阻止非订单归属用户", "body.error", "equals", "FORBIDDEN"], ["拒绝后状态保持一致", "db_diff", "equals", {}],
+         ["拒绝后无退款流水", "counts.simulated_ledger", "equals", 0], ["拒绝后无请求结果", "counts.order_write_requests", "equals", 0]]}
+     ]},
+    {"id": "REFUND-REPLAY", "category": "业务规则", "source": "第 6 周同请求键重复退款",
+     "steps": [
+       {"id": "approve", "args": ["orders", "approve", "refund", "RETAIL-DELIVERED-V1", "--amount-fen", "3000", "--confirm"], "checks": [
+         ["批准金额和目标绑定", "body.amount_fen", "equals", 3000], ["批准未产生流水", "counts.simulated_ledger", "equals", 0]]},
+       {"id": "execute", "args": ["orders", "execute", "refund", "RETAIL-DELIVERED-V1", "--amount-fen", "3000", "--key", "eval-replay", "--approval", "$approve.body.approval_id"], "checks": [
+         ["首次退款提交", "body.status", "equals", "COMMITTED"], ["实际退款金额", "db_diff.simulated_ledger.after.0.amount_fen", "equals", 3000],
+         ["仅一条退款流水", "counts.simulated_ledger", "equals", 1], ["仅一个请求结果", "counts.order_write_requests", "equals", 1]]},
+       {"id": "replay", "args": ["orders", "execute", "refund", "RETAIL-DELIVERED-V1", "--amount-fen", "3000", "--key", "eval-replay", "--approval", "$approve.body.approval_id"], "checks": [
+         ["重投返回原回执", "body", "same", "execute.body"], ["重投没有重复写库", "db_diff", "equals", {}]]}
+     ]},
+    {"id": "RETURN-WINDOW", "category": "业务规则", "source": "第 5 周购买时政策与到期边界",
+     "steps": [
+       {"id": "on_limit", "args": ["orders", "assess", "RETAIL-DELIVERED-V1", "--action", "return", "--as-of", "2026-01-31"], "checks": [
+         ["第 30 天可退", "body.eligible", "equals", true], ["当前是 7 天政策", "body.active_policy_version", "equals", "returns-v2"],
+         ["仍用购买时的 30 天政策", "body.purchase_policy.return_window_days", "equals", 30]]},
+       {"id": "over_limit", "args": ["orders", "assess", "RETAIL-DELIVERED-V1", "--action", "return", "--as-of", "2026-02-01"], "checks": [
+         ["第 31 天拒绝退货", "body.eligible", "equals", false], ["超期原因", "body.reason", "equals", "OUTSIDE_RETURN_WINDOW"],
+         ["资格查询未写库", "db_diff", "equals", {}]]}
+     ]}
+  ]
+}

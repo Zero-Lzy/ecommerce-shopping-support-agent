@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import sqlite3
 
+import harness_eval
 from mcp_client import StockClient
 from order_cli import add_order_commands, run_order_command
 from order_preview import preview_order
@@ -132,8 +133,12 @@ def main():
     preview = cmds.add_parser("preview-order", help="根据商品快照生成只读订单预览")
     preview.add_argument("--sku", required=True)
     preview.add_argument("--quantity", type=int, default=1)
-    check = cmds.add_parser("evaluate", help="运行固定工具样例并分层评分")
+    check = cmds.add_parser("evaluate", help="运行固定工具样例或端到端用例")
     check.add_argument("--json", action="store_true")
+    check.add_argument("--suite", choices=("tools", "e2e"), default="tools", help="端到端批跑使用 e2e")
+    check.add_argument("--case", help="仅运行指定的端到端用例")
+    check.add_argument("--repeats", type=int, help="端到端用例的重复次数，默认 3")
+    check.add_argument("--probes", action="store_true", help="仅运行三个故障对照用例")
     comparison = cmds.add_parser("compare", help="对照存档的真实模型回复，并现场运行前后两版 Python")
     comparison.add_argument("--full", action="store_true", help="逐轮展开前后模型回复原文")
     add_order_commands(cmds)
@@ -150,6 +155,19 @@ def main():
         compare(args.full)
         return
     if args.command == "evaluate":
+        if args.suite == "e2e":
+            try:
+                report = harness_eval.evaluate(repeats=args.repeats, case_id=args.case, probes=args.probes)
+            except ValueError as exc:
+                cli.error(str(exc))
+            if args.json:
+                print(json.dumps(report, ensure_ascii=False, indent=2))
+            else:
+                harness_eval.print_summary(report)
+            trials = report["summary"]["trials"]
+            raise SystemExit(int(trials["passed"] != trials["total"]))
+        if args.case is not None or args.repeats is not None or args.probes:
+            cli.error("--case、--repeats 和 --probes 适用于 --suite e2e。")
         rows = diagnostics()
         if args.json:
             print(json.dumps(rows, ensure_ascii=False, indent=2))
