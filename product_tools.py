@@ -151,12 +151,34 @@ def shopping_workflow(facts):
 DEFAULT_CALL_BUDGET = 8
 
 
+def checked_stock(event, call_id, sku):
+    """Reject inventory evidence that cannot support the requested SKU."""
+    if not isinstance(event, dict) or event.get("tool") != "get_stock":
+        raise OSError("库存响应缺少工具标识")
+    if event.get("call_id") not in (call_id, f"mcp-{call_id}"):
+        raise OSError("库存响应与请求不对应")
+    status, result = event.get("status"), event.get("result")
+    if isinstance(result, dict) and status in ("INVALID_ARGUMENT", "TOOL_ERROR", "UNSUPPORTED_TOOL_VERSION"):
+        return event
+    if not isinstance(result, dict) or result.get("sku") != sku:
+        raise OSError("库存响应与查询商品不一致")
+    quantity = result.get("stock")
+    if status == "NOT_FOUND" and "stock" not in result:
+        return event
+    if type(quantity) is int and (
+        (status == "OK" and quantity > 0) or (status == "OUT_OF_STOCK" and quantity == 0)
+    ):
+        return event
+    raise OSError("库存状态与数量不一致")
+
+
 def tool_turn(catalog, facts, prefix, *, max_calls=DEFAULT_CALL_BUDGET, remote_stock=None):
     def execute(tool, arguments, attempt):
         call_id = f"{prefix}-{attempt}"
         if remote_stock is not None and tool == "get_stock":
             try:
-                return remote_stock(call_id, arguments)
+                record_tool_call(tool)
+                return checked_stock(remote_stock(call_id, arguments), call_id, arguments["sku"])
             except OSError as exc:
                 return {"call_id": call_id, "tool": tool, "raw_arguments": arguments, "status": "TOOL_ERROR",
                         "validation": "not_checked", "executions": None, "result": {"message": str(exc)}}

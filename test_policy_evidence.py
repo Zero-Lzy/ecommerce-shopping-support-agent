@@ -30,6 +30,14 @@ class PolicyEvidenceTest(unittest.TestCase):
         self.assertIn("7 天", after["reply"])
         self.assertIn("30 天", report["cases"][1]["scoped"]["reply"])
 
+    def test_uncovered_delivery_and_exchange_questions_have_no_return_citation(self):
+        for question in ("发货要几天？", "可以换货吗？"):
+            with self.subTest(question=question):
+                answer = self.search.answer(question, DAY)
+                self.assertEqual(answer["candidates"], [])
+                self.assertEqual(answer["citations"], [])
+                self.assertIn("没有可引用", answer["reply"])
+
     def test_expired_document_and_other_tenant_are_filtered_before_scoring(self):
         expired = "copy/demo-shop/A2/promo/returns"
         return_question = "A2 退货期限是多少？"

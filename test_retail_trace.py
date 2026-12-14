@@ -52,6 +52,21 @@ class RetailTraceTest(unittest.TestCase):
             self.assertEqual(trace["trace_id"], rerun["source_trace_id"])
             self.assertEqual(trace["first_issue"]["attributes"], rerun["first_issue"]["attributes"])
 
+    def test_timeout_has_a_diagnosis_even_with_legacy_attempts(self):
+        with self.queue.open():
+            job, _ = self.queue.submit({"kind": "shopping", "case": "SHOP-01", "request_key": "late",
+                                        "delay_ms": 100, "timeout_ms": 5}, ALICE)
+            trace = self.complete(job["id"])
+            self.assertEqual(trace["state"], "TIMED_OUT")
+            first = trace["first_issue"]
+            self.assertEqual((first["name"], first["attributes"]["error"]), ("worker.attempt", "TIMED_OUT"))
+            with self.queue.changed:
+                self.queue.db.execute("UPDATE job_trace_spans SET attributes = ? WHERE job_id = ?",
+                                      ('{"status":"ok"}', job["id"]))
+            legacy = self.queue.replay(job["id"], ALICE)
+            self.assertEqual(legacy["first_issue"]["name"], "job.lifecycle")
+            self.assertEqual(legacy["first_issue"]["attributes"]["error"], "TIMED_OUT")
+
     def test_confirm_error_is_attributed_to_guard_and_trace_is_owner_scoped(self):
         approval = self.approvals["live-checkout"]
         with self.queue.open():

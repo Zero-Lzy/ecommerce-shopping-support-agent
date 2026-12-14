@@ -170,15 +170,24 @@ def rate(passed, total):
 
 
 def summarize(cases, rows, repeats):
+    slots = {case["id"]: ["missing"] * repeats for case in cases}
+    counts = dict.fromkeys(("passed", "failed", "timeout", "error", "missing"), 0)
+    for row in rows:
+        case_id, index, status = row["id"], row.get("trial"), row["status"]
+        if case_id not in slots or type(index) is not int or not 1 <= index <= repeats:
+            raise ValueError(f"试跑不在计划内：{case_id} #{index}")
+        if status not in ("passed", "failed", "timeout", "error"):
+            raise ValueError(f"未知试跑状态：{status}")
+        if slots[case_id][index - 1] != "missing":
+            raise ValueError(f"重复的试跑结果：{case_id} #{index}")
+        slots[case_id][index - 1] = status
     by_case = []
-    for case in cases:
-        statuses = [row["status"] for row in rows if row["id"] == case["id"]]
-        by_case.append({"id": case["id"], **rate(statuses.count("passed"), repeats),
-                        "all_passed": statuses.count("passed") == repeats, "statuses": statuses})
+    for case_id, statuses in slots.items():
+        for status in statuses:
+            counts[status] += 1
+        passed = statuses.count("passed")
+        by_case.append({"id": case_id, **rate(passed, repeats), "all_passed": passed == repeats, "statuses": statuses})
     planned = len(cases) * repeats
-    counts = {status: sum(row["status"] == status for row in rows)
-              for status in ("passed", "failed", "timeout", "error")}
-    counts["missing"] = planned - sum(counts.values())
     return {"trials": rate(counts["passed"], planned),
             "cases_all_passed": rate(sum(row["all_passed"] for row in by_case), len(cases)),
             "statuses": counts, "by_case": by_case}

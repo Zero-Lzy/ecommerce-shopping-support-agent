@@ -92,6 +92,38 @@ class MCPToolsTest(unittest.TestCase):
                     for event in after["calls"]:
                         self.assertEqual(event["call_id"].startswith("mcp-"), event["tool"] == "get_stock")
 
+    def test_remote_observation_must_identify_the_requested_stock(self):
+        facts = {"budget_cny": 100, "width_mm": 82, "case_ring": False}
+        catalog = Catalog()
+        def observation(call_id, args):
+            return dispatch(catalog, call_id, "get_stock", args)
+        for patch_event in ({"result": {"sku": "A1", "stock": 3}}, {"result": {"sku": "A2", "stock": 0}},
+                            {"result": {"sku": "A2", "stock": True}}, {"call_id": "other"},
+                            {"status": "OUT_OF_STOCK"}, {"tool": "search_products"}, {"result": None}):
+            def remote(call_id, args):
+                return {**observation(call_id, args), **patch_event}
+            with self.subTest(patch_event=patch_event):
+                result = tool_turn(catalog, facts, "test", remote_stock=remote)
+                self.assertEqual((result["stop_reason"], result["eligible"]), ("tool_error", []))
+                self.assertEqual(result["calls"][-1]["status"], "TOOL_ERROR")
+
+    def test_bad_rpc_result_becomes_transport_error(self):
+        client = StockClient()
+        with patch.object(client, "send"):
+            client.responses.put('{"jsonrpc":"2.0","id":"x"}')
+            with self.assertRaises(MCPError):
+                client.request("tools/call", "x", {})
+        with patch.object(client, "request", return_value={}):
+            with self.assertRaises(MCPError):
+                client.stock("x", {"sku": "A2"})
+
+    def test_mcp_transport_counts_remote_inventory_once(self):
+        from tool_metrics import capture_tool_calls
+        with StockClient() as client, capture_tool_calls() as calls:
+            tool_turn(Catalog(), {"budget_cny": 100, "width_mm": 82, "case_ring": False},
+                      "metrics", remote_stock=client.stock)
+        self.assertEqual(calls, ["search_products", "get_stock"])
+
     def test_stock_transport_failure_does_not_fall_back_or_recommend(self):
         def stopped(*_):
             raise MCPError("closed")

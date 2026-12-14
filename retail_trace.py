@@ -39,7 +39,7 @@ ERRORS = {"APPROVAL_MISMATCH", "APPROVAL_EXPIRED", "APPROVAL_ALREADY_USED", "CON
           "INVALID_ARGUMENT", "INVALID_AMOUNT", "VERSION_CONFLICT", "INVALID_STAGE", "POLICY_CHANGED",
           "REFUND_LIMIT_EXCEEDED", "REFUND_INELIGIBLE", "AMOUNT_MISMATCH", "ORDER_NOT_FOUND", "SESSION_NOT_FOUND",
           "ORDER_SKU_MISMATCH", "POLICY_MISSING", "CONTEXT_BUDGET_EXCEEDED", "EVIDENCE_BUDGET_EXHAUSTED",
-          "IDEMPOTENCY_CONFLICT", "TOOL_ERROR", "WORKER_ERROR"}
+          "IDEMPOTENCY_CONFLICT", "TOOL_ERROR", "WORKER_ERROR", "TIMED_OUT"}
 
 
 def integer_attributes(attributes):
@@ -153,6 +153,11 @@ def replay(db, job):
     root_span = {"span_id": root, "parent_span_id": None, "name": "job.lifecycle", "started_ns": job["submitted_ns"],
                  "ended_ns": job["ended_ns"], "duration_ns": None if job["ended_ns"] is None else
                  max(0, job["ended_ns"] - job["submitted_ns"]), "attributes": {"state": job["state"]}}
+    if first is None and job["state"] in ("FAILED", "TIMED_OUT"):
+        terminal = next((event for event in reversed(events) if event["event"] == job["state"]), None)
+        code = (terminal or {}).get("data", {}).get("error", job["state"])
+        root_span["attributes"].update(safe_attributes({"status": "error", "error": code}))
+        first = root_span
     payload = json.loads(job["payload"])
     input_summary = {"kind": job["kind"], "delay_ms": payload["delay_ms"], "timeout_ms": payload["timeout_ms"]}
     if job["kind"] in ("evidence", "report"):

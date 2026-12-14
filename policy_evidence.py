@@ -46,7 +46,7 @@ def policy_clauses(policy, tenant, prefix, source, *, sku=None):
     return [
         Evidence(f"{prefix}/{version}/return", tenant, version, f"{source}.return_window_days",
                  f"{return_status}订单自送达起 {policy['return_window_days']} 天内可申请退货。",
-                 ("退货期限", "退货", "换货", "几天"), sku=sku, policy=True),
+                 ("退货期限", "退货", "几天"), sku=sku, policy=True),
         Evidence(f"{prefix}/{version}/cancel", tenant, version, f"{source}.cancel_status",
                  f"{cancel_status}订单可申请取消。", ("取消订单", "取消", "撤销"), sku=sku, policy=True),
     ]
@@ -56,9 +56,10 @@ def rank(question, documents):
     normalized = "".join(question.casefold().split())
     matches = []
     for document in documents:
-        score = sum(len(word) for word in document.keywords if word in normalized)
-        if score:
-            matches.append((score, document))
+        hits = [word for word in document.keywords if word in normalized]
+        # A duration qualifier can refine a topic match, but cannot establish the topic.
+        if any(word != "几天" for word in hits):
+            matches.append((sum(map(len, hits)), document))
     return sorted(matches, key=lambda match: (-match[0], match[1].evidence_id))
 
 

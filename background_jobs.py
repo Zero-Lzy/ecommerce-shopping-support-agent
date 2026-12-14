@@ -1,6 +1,6 @@
 """Persistent local job queue and event journal for the retail workflows."""
 
-from contextlib import closing, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from datetime import datetime, timezone
 import json
 from pathlib import Path
@@ -285,12 +285,19 @@ class JobQueue:
                                  attempt=row["attempts"] + 1)
             try:
                 with retail_trace.bind_trace(lambda record: self._save_span(job_id, record), retail_trace.root_id(job_id)):
-                    with retail_trace.span("worker.attempt", attempt=row["attempts"] + 1, kind=row["kind"]):
+                    with ExitStack() as spans:
+                        attempt = spans.enter_context(retail_trace.span("worker.attempt", attempt=row["attempts"] + 1,
+                                                                      kind=row["kind"]))
                         state, result = self._run(row, stop)
-                with self.changed:
-                    if stop.is_set():
-                        state, result = "CANCELLED", None
-                    self._finish(row, state, result)
+                        with self.changed:
+                            if stop.is_set():
+                                state, result = "CANCELLED", None
+                            attempt["state"] = state
+                            if state in ("FAILED", "TIMED_OUT"):
+                                attempt.update(status="error", error=result["error"] if result else "TIMED_OUT")
+                            # Readers observing a terminal event also see its completed attempt.
+                            spans.close()
+                            self._finish(row, state, result)
             finally:
                 with self.changed:
                     del self.active[job_id]

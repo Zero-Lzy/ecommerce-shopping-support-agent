@@ -1,7 +1,9 @@
+from collections import deque
 import unittest
 from unittest.mock import Mock, patch
 
 from agent_loop import run_loop
+from model_session import Session
 from product_tools import Catalog, run_with_tools, tool_turn
 from shopping import DEMOS
 
@@ -54,6 +56,16 @@ class ShoppingLoopTest(unittest.TestCase):
         turn = run_loop(repetitive(), execute, max_calls=8)
         self.assertEqual(turn["stop_reason"], "repeated_no_progress")
         self.assertEqual(execute.call_count, 3)
+
+    def test_model_adapter_stops_before_dispatch_after_its_budget(self):
+        session = Mock(spec=Session)
+        request = {"method": "item/tool/call", "id": 1, "params": {
+            "callId": "stock", "tool": "get_stock", "arguments": {"sku": "A2"}}}
+        session.pending = deque([request, request])
+        with self.assertRaisesRegex(RuntimeError, "call_budget_exhausted"):
+            Session.turn(session, "thread", "库存", Catalog(), max_calls=1)
+        self.assertEqual(session.send.call_count, 1)
+        self.assertTrue(session.send.call_args.args[0]["result"]["success"])
 
     def test_new_observation_allows_same_request_to_progress(self):
         def four_observations():

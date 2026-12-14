@@ -75,10 +75,13 @@ class StockClient:
             response = json.loads(line)
         except ValueError as exc:
             raise MCPError("MCP 返回无效 JSON") from exc
-        if not isinstance(response, dict) or response.get("id") != request_id:
+        if not isinstance(response, dict) or response.get("jsonrpc") != "2.0" or response.get("id") != request_id:
             raise MCPError("MCP 返回的请求 ID 不匹配")
         if "error" in response:
-            raise MCPError(response["error"]["message"])
+            detail = response["error"]
+            raise MCPError(str(detail.get("message", "MCP 调用失败")) if isinstance(detail, dict) else "MCP 调用失败")
+        if not isinstance(response.get("result"), dict):
+            raise MCPError("MCP 响应缺少有效结果")
         return response["result"]
 
     def tools(self):
@@ -86,4 +89,7 @@ class StockClient:
 
     def stock(self, call_id, arguments):
         result = self.request("tools/call", call_id, {"name": "get_stock", "arguments": arguments})
-        return result["structuredContent"]
+        event = result.get("structuredContent")
+        if not isinstance(event, dict):
+            raise MCPError("MCP 库存响应缺少结构化结果")
+        return event

@@ -4,6 +4,10 @@
 
 ## 现场演示
 
+**[打开电商 Agent 实验台](https://retail-agent-lab-zeno.alluringmile64.chatgpt.site)** · [工程评审与优化记录](evals/engineering-review.md)
+
+用相同预算和尺寸对照“推荐现货”“适配但缺货”和“库存回包错配”，展开每次调用查看参数与观察值。六个示例可直接回放，自定义条件由浏览器内的 Python 实时执行。“固定用例验收”提供九道题各三次的实测断言。
+
 在仓库根目录使用 Python 3.9+。以下命令可离线运行。
 
 | 命令 | 观察结果 |

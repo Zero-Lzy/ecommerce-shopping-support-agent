@@ -11,7 +11,7 @@ import tempfile
 import threading
 import time
 
-from product_tools import Catalog, TOOLS, dispatch
+from product_tools import Catalog, DEFAULT_CALL_BUDGET, TOOLS, dispatch
 
 EVALS = Path(__file__).resolve().parent / "evals"
 MODEL = "gpt-6.2-astra"
@@ -64,7 +64,9 @@ class Session:
             if method == "turn/start":
                 self.pending.append(event)
 
-    def turn(self, thread, prompt, catalog):
+    def turn(self, thread, prompt, catalog, *, max_calls=DEFAULT_CALL_BUDGET):
+        if type(max_calls) is not int or max_calls < 0:
+            raise ValueError("工具调用预算须为非负整数")
         self.request("turn/start", {"threadId": thread, "input": [{"type": "text", "text": prompt}]})
         calls, replies = [], []
         deadline = time.monotonic() + 180
@@ -72,6 +74,8 @@ class Session:
             event = self.pending.popleft() if self.pending else self.next_event(deadline)
             method, p = event.get("method"), event.get("params", {})
             if method == "item/tool/call":
+                if len(calls) >= max_calls:
+                    raise RuntimeError("call_budget_exhausted：本轮模型工具请求已达上限")
                 call = dispatch(catalog, p["callId"], p["tool"], p["arguments"])
                 calls.append(call)
                 reply = {k: call[k] for k in ("call_id", "evidence_id", "status", "result")}
