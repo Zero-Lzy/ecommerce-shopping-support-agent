@@ -6,6 +6,7 @@ import json
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from order_store import DEMO_OWNER, OrderError, check_owner, encode
+from retail_trace import span
 
 # Each successful execution owns one approval and one (tenant, request key) pair.
 # SQLite creates these tables transactionally, including when opening a Week 5 database.
@@ -135,27 +136,38 @@ class OrderWrites:
 
     def _execute(self, request_key, approval_id, intent, now):
         fingerprint = sha256(encode({**intent, "approval_id": approval_id}).encode("utf-8")).hexdigest()
-        existing = self._request_row(request_key)
-        if existing is not None:
-            if existing["actor"] != self.identity["actor"]:
-                raise OrderError("FORBIDDEN", "请求键不属于当前用户。")
-            if existing["fingerprint"] != fingerprint:
-                raise OrderError("IDEMPOTENCY_CONFLICT", "同一请求键不能用于不同的参数或批准。")
-            return json.loads(existing["result"])
+        with span("sqlite.request_lookup") as trace:
+            existing = self._request_row(request_key)
+            trace["idempotency_hit"] = existing is not None
+            if existing is not None:
+                if existing["actor"] != self.identity["actor"]:
+                    raise OrderError("FORBIDDEN", "请求键不属于当前用户。")
+                if existing["fingerprint"] != fingerprint:
+                    raise OrderError("IDEMPOTENCY_CONFLICT", "同一请求键不能用于不同的参数或批准。")
+                return json.loads(existing["result"])
 
+        with span("order.approval_guard", submitted_version=intent["expected_version"]) as trace:
+            self._validate_approval(approval_id, intent, now, trace)
+        with span("order.business_rules"):
+            state = self._check_business(intent, now)
+        with span("sqlite.write_order_ledger"):
+            return self._write_result(state, intent, approval_id, request_key, fingerprint)
+
+    def _validate_approval(self, approval_id, intent, now, trace):
         approval = self.db.execute("SELECT * FROM order_approvals WHERE id = ?", (approval_id,)).fetchone()
         if approval is None:
             raise OrderError("CONFIRMATION_REQUIRED", "缺少对应的批准记录。")
         if any(approval[key] != value for key, value in self.identity.items()):
             raise OrderError("FORBIDDEN", "批准记录不属于当前店铺与用户。")
         if approval["intent"] != encode(intent):
+            trace["approved_version"] = json.loads(approval["intent"])["expected_version"]
             raise OrderError("APPROVAL_MISMATCH", "请求与批准的目标、金额或版本不同。")
         if approval["expires_at"] <= now.timestamp():
             raise OrderError("APPROVAL_EXPIRED", "批准已过期，请重新确认。")
         if self.db.execute("SELECT 1 FROM simulated_ledger WHERE approval_id = ?", (approval_id,)).fetchone():
             raise OrderError("APPROVAL_ALREADY_USED", "该批准已被另一个请求使用。")
 
-        state = self._check_business(intent, now)
+    def _write_result(self, state, intent, approval_id, request_key, fingerprint):
         checkpoint = self.store._commit_checkout(state, approval_id) if intent["kind"] == "checkout" else None
         order_id = (checkpoint or state)["order_id"]
         ledger = self.db.execute(
@@ -176,9 +188,10 @@ class OrderWrites:
     def execute(self, request_key, approval_id, kind, target, amount_fen, expected_version=None):
         self._check_request_key(request_key)
         intent = self._intent(kind, target, amount_fen, expected_version)
-        with self.store.transaction():
-            self._ensure_schema()
-            return self._execute(request_key, approval_id, intent, self.clock())
+        with span("sqlite.order_transaction", kind=kind):
+            with self.store.transaction():
+                self._ensure_schema()
+                return self._execute(request_key, approval_id, intent, self.clock())
 
     def confirm_legacy(self, session_id, expected_version):
         with self.store.transaction():

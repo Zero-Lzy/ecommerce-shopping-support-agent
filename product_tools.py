@@ -7,6 +7,7 @@ from typing import Callable
 
 from agent_loop import run_loop
 from shopping import CATALOG, assess_fit, decision, validate
+from retail_trace import span
 from tool_metrics import record_tool_call
 
 def validate_stock(arguments):
@@ -89,6 +90,15 @@ class Catalog:
 
 
 def dispatch(catalog, call_id, tool, arguments, *, version=None):
+    with span("tool.dispatch", tool=tool if tool in REGISTRY else "unregistered") as trace:
+        result = _dispatch(catalog, call_id, tool, arguments, version=version)
+        trace["status"] = result["status"]
+        if result["status"] == "TOOL_ERROR":
+            trace.update(status="error", error="TOOL_ERROR")
+        return result
+
+
+def _dispatch(catalog, call_id, tool, arguments, *, version):
     record_tool_call(tool)
     event = {"call_id": call_id, "tool": tool, "raw_arguments": arguments,
              "evidence_id": f"{catalog.version}/{call_id}", "validation": "not_checked",

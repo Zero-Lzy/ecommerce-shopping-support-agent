@@ -170,6 +170,27 @@ python3 -m unittest test_support_memory -v
 
 每条命令都启动新进程。第一次交接是 `AWAITING_REVIEW`，恢复后是 `REVIEWED`。店铺政策换为 7 天后，送达第 15 天的旧单仍按 30 天条款评估并通过退货资格；晚于购买条款所载期限的复核返回 `OUTSIDE_RETURN_WINDOW`。复核读取更新后的 85 元偏好，删除后旧交接也只显示 `DELETED`，其他用户读到 `NOT_SET`。订单快照和退款流水保持原状。[跨进程验收](test_support_memory.py)
 
+## 后台任务与断点续读
+
+本地 HTTP 服务把选购、条款查询、批量报告和已批准的模拟订单操作交给有界 worker。SSE 支持带 `Last-Event-ID` 续读。排队取消会阻止执行。提交中的订单操作沿用原请求键取回实际回执。
+
+```sh
+python3 job_benchmark.py --json > mixed-load-report.json
+python3 -m unittest test_background_jobs -v
+```
+
+十条混合负载验证了等待、取消、超时、断线续读、队满退避和无重复下单。[服务用法与实测报告](evals/background-jobs.md)
+
+## Trace 与故障回放
+
+从一个后台任务打开脱敏 Trace，沿队列、工具和订单事务定位首个偏差。先走一次选购到售后，再对照旧版本确认被拒绝、条款虽召回却未注入两种情况。
+
+```sh
+python3 trace_demo.py run --output-dir /tmp/retail-trace-demo
+```
+
+打开生成的 `trace-viewer.html` 查看父子 Span、状态事件、首错、时延和证据引用。离线回放只读取原记录，只读任务重跑会创建关联的新 Trace。[排障记录与回放命令](evals/trace-replay.md)
+
 ## 实现与验证
 
 - 自定义查询可用 `python3 app.py recommend --budget 100 --width 82 --ring no`。返回逐款的价格、适配依据、库存查询与筛选结果。[选购规则](shopping.py) · [商品快照](cases/shop-v1.jsonl)

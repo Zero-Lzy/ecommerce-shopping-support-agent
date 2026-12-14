@@ -8,6 +8,7 @@ from urllib.parse import quote
 
 from order_store import DEMO_OWNER, OrderError, check_owner, encode
 from product_tools import Catalog, dispatch
+from retail_trace import span
 from tool_metrics import record_tool_call
 
 DOCUMENTS = Path(__file__).resolve().parent / "cases" / "support-documents.json"
@@ -108,9 +109,10 @@ class PolicySearch:
         self.evidence_call_budget = evidence_call_budget
 
     def order(self, order_id):
-        order = self.store.order(order_id)
-        check_owner(order["purchase"], self.owner)
-        return order
+        with span("sqlite.order_snapshot"):
+            order = self.store.order(order_id)
+            check_owner(order["purchase"], self.owner)
+            return order
 
     def documents(self, order=None):
         tenant = self.owner["tenant"]
@@ -151,6 +153,20 @@ class PolicySearch:
         return {**draft, "citations": citations, "reply": reply, "structured": structured, "orchestration": trace}
 
     def collect(self, question, as_of, sku, order_id, evidence_budget):
+        with span("tool.retrieve_evidence") as retrieval:
+            state, matches, excluded = self._retrieve(question, as_of, sku, order_id)
+            retrieval["candidate_count"] = len(matches)
+        with span("context.assemble", evidence_budget=evidence_budget) as context:
+            blocks = assemble(state, matches, question, evidence_budget)
+            evidence = blocks["evidence"]
+            context.update(injected_count=len(evidence["value"]), injected_bytes=evidence["used"])
+            if matches and not evidence["value"]:
+                context.update(status="degraded", error="EVIDENCE_BUDGET_EXHAUSTED")
+        return {"scope": state, "excluded": excluded,
+                "candidates": [{**asdict(doc), "score": score} for score, doc in matches],
+                "context": {"unit": "utf8_bytes_token_proxy", "blocks": blocks}}
+
+    def _retrieve(self, question, as_of, sku, order_id):
         record_tool_call("retrieve_evidence")
         order = self.order(order_id) if order_id else None
         has_catalog = self.owner["tenant"] == DEMO_OWNER["tenant"]
@@ -171,11 +187,7 @@ class PolicySearch:
                 excluded.append({"evidence_id": doc.evidence_id, "reason": reason})
             else:
                 permitted.append(doc)
-        matches = rank(question, permitted)
-        blocks = assemble(state, matches, question, evidence_budget)
-        return {"scope": state, "excluded": excluded,
-                "candidates": [{**asdict(doc), "score": score} for score, doc in matches],
-                "context": {"unit": "utf8_bytes_token_proxy", "blocks": blocks}}
+        return state, rank(question, permitted), excluded
 
     @staticmethod
     def excluded_reason(doc, state):

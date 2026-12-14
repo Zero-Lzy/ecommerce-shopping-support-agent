@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>电商任务 Trace 回放</title>
+<style>
+:root{color-scheme:light;--ink:#142940;--muted:#49637a;--line:#d7e2eb;--blue:#0658b0;--soft:#eff6fc;--paper:#fff;--red:#9a302c;--gold:#805100;font-family:system-ui,"PingFang SC",sans-serif;background:#f4f7fa;color:var(--ink)}
+*{box-sizing:border-box}body{margin:0}button{font:inherit;color:inherit;cursor:pointer}button:focus-visible,summary:focus-visible{outline:2px solid var(--blue);outline-offset:3px}code,pre,.numbers{font-family:ui-monospace,SFMono-Regular,Consolas,monospace}h1,h2,h3,p{margin:0}h1{font-size:clamp(1.65rem,3vw,2.3rem);line-height:1.2}h2{font-size:1.05rem}h3{font-size:.92rem}
+.header{background:#092745;color:#fff;padding:2.2rem max(1rem,calc((100% - 1200px)/2));border-bottom:4px solid #48a6f1}.header p{margin-top:.55rem;color:#cfdfef;font-size:.95rem}.page{max-width:1232px;margin:auto;padding:1.25rem 1rem 2rem}.layout{display:grid;grid-template-columns:215px minmax(0,1fr);gap:1rem;align-items:start}.card{background:var(--paper);border:1px solid var(--line);border-radius:12px;min-width:0;padding:1rem}.sidebar h2{margin-bottom:.65rem}.scenarios{display:grid;gap:.3rem}.scenario{display:flex;align-items:center;justify-content:space-between;gap:.5rem;text-align:left;border:1px solid transparent;background:transparent;border-radius:8px;padding:.62rem .6rem;font-size:.9rem}.scenario:hover,.row:hover{background:var(--soft)}.scenario[aria-pressed=true],.row[aria-pressed=true]{background:#e6f2ff;border-color:#86b9e9;color:#063b72}.dot{width:.55rem;height:.55rem;border-radius:50%;background:#298456;flex:none}.dot.issue{background:#a46500}.dot.failed{background:#aa332e}
+.content{display:grid;gap:.85rem}.titleline{display:flex;justify-content:space-between;align-items:start;gap:.6rem}.titleline h2{font-size:1.23rem}.pill{padding:.22rem .58rem;border-radius:20px;font-size:.76rem;background:#e7f4eb;color:#185337;white-space:nowrap}.pill.issue{background:#fff2d7;color:var(--gold)}.pill.failed{background:#fbe8e7;color:var(--red)}.ids{display:flex;flex-wrap:wrap;gap:.38rem 1rem;color:var(--muted);font-size:.77rem;margin-top:.48rem;overflow-wrap:anywhere}.metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:.5rem;margin-top:.9rem}.metric{background:var(--soft);padding:.58rem .65rem;border-radius:8px;min-width:0}.metric span,.small{display:block;color:var(--muted);font-size:.77rem}.metric strong{font-size:.96rem}.alert{margin-top:.85rem;border-left:3px solid #ba822c;background:#fff8ea;color:#684500;padding:.55rem .7rem;border-radius:0 6px 6px 0;overflow-wrap:anywhere;font-size:.86rem}.split{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(220px,1fr);gap:.85rem;align-items:start}.span-list{display:grid;gap:.24rem;margin-top:.63rem}.row{display:grid;grid-template-columns:minmax(110px,1.2fr) minmax(35px,.8fr) 5rem;gap:.55rem;align-items:center;text-align:left;padding:.48rem;border:1px solid transparent;border-radius:7px;background:#f7f9fb;font-size:.76rem}.name{min-width:0;overflow-wrap:anywhere}.duration{text-align:right;color:var(--muted);white-space:nowrap}.bar-track{height:.42rem;border-radius:20px;background:#dde9f4}.bar{height:100%;background:#2b82ca;border-radius:20px;min-width:3px}.row.issue .bar{background:#bb802a}.row.failed .bar{background:#ad3f35}.details{display:grid;gap:.55rem}.details h2,.details h3{overflow-wrap:anywhere}.details summary{cursor:pointer;font-size:.9rem;font-weight:600}.details pre{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;background:#f3f7fb;border-radius:7px;padding:.55rem;font-size:.74rem}.events{margin:0;padding:0;list-style:none;display:grid;gap:.38rem}.events li{display:grid;grid-template-columns:1.7rem 1fr;column-gap:.35rem;border-bottom:1px solid var(--line);padding:.32rem 0;font-size:.79rem;overflow-wrap:anywhere}.events li:last-child{border-bottom:0}.section-title{margin-bottom:.48rem}.footer{color:var(--muted);padding-top:.75rem;font-size:.8rem}
+@media(max-width:900px){.layout{grid-template-columns:178px minmax(0,1fr)}.split{grid-template-columns:minmax(0,1fr)}}@media(max-width:650px){.layout{grid-template-columns:minmax(0,1fr)}.scenarios{grid-template-columns:repeat(2,minmax(0,1fr))}.metrics{grid-template-columns:repeat(2,1fr)}.header{padding:1.35rem 1rem}.titleline{flex-wrap:wrap}}@media(prefers-reduced-motion:no-preference){button{transition:background-color .15s}}
+</style>
+</head>
+<body>
+<header class="header"><h1>电商任务 Trace 回放</h1><p>按任务查看排队、工具调用、订单事务和可复现的首个偏差。</p></header>
+<div class="page"><div class="layout">
+<aside class="card sidebar" aria-label="任务列表"><h2>演示任务</h2><div class="scenarios" id="scenarios"></div></aside>
+<main class="content" id="content" aria-label="任务详情" aria-live="polite"></main>
+</div><p class="footer" id="footer"></p></div>
+<script id="trace-data" type="application/json">__TRACE_REPORT__</script>
+<script>
+"use strict";
+const report = JSON.parse(document.getElementById("trace-data").textContent);
+const names = {shopping:"选购咨询",stale_confirmation:"旧版本确认",checkout:"已批准下单",aftercare:"购买条款",budget_fault:"证据预算归零",budget_rerun:"同输入重跑"};
+const entries = Object.entries(report.scenarios);
+const initial = "stale_confirmation" in report.scenarios ? "stale_confirmation" : entries[0][0];
+const el = (name, cls, value) => {const node = document.createElement(name); if (cls) node.className=cls; if (value!==undefined) node.textContent=value; return node;};
+const pretty = value => JSON.stringify(value, null, 2);
+const ms = n => n == null ? "未结束" : `${(n / 1e6).toFixed(2)} ms`;
+function tone(trace){return trace.state === "FAILED" ? "failed" : trace.first_issue ? "issue" : "";}
+function detail(label, value){const node=el("details"); node.append(el("summary",null,label),el("pre",null,pretty(value))); return node;}
+const sidebar = document.getElementById("scenarios");
+const buttons = new Map();
+for(const [id,trace] of entries){const btn=el("button","scenario"); btn.type="button"; btn.append(el("span",null,names[id] ?? id),el("span",`dot ${tone(trace)}`)); btn.addEventListener("click",()=>select(id)); buttons.set(id,btn); sidebar.append(btn);}
+function select(id){
+  for(const [key,btn] of buttons) btn.setAttribute("aria-pressed",String(key===id));
+  const tr=report.scenarios[id]; const content=document.getElementById("content"); content.replaceChildren();
+  const head=el("section","card"), title=el("div","titleline");
+  const badge=tr.state==="FAILED"?"任务失败":tr.first_issue?"完成 · 有偏差":tr.state==="SUCCEEDED"?"完成":tr.state;
+  title.append(el("h2",null,names[id] ?? id),el("span",`pill ${tone(tr)}`,badge));
+  const ids=el("div","ids"); ids.append(el("code",null,`Trace ${tr.trace_id}`),el("code",null,`任务 ${tr.job_id}`));
+  if(tr.source_trace_id) ids.append(el("code",null,`来源 ${tr.source_trace_id}`));
+  const tiles=el("div","metrics");
+  for(const [label,key] of [["排队","queue_ms"],["工具","tool_ms"],["SQLite 订单事务","sqlite_order_ms"],["上下文组装","context_ms"]]){
+    const tile=el("div","metric"); tile.append(el("span",null,label),el("strong","numbers",`${(tr.timing[key] ?? 0).toFixed(2)} ms`)); tiles.append(tile);
+  }
+  head.append(title,ids,tiles);
+  if(tr.first_issue) head.append(el("p","alert",`首个偏差　${tr.first_issue.name} · ${tr.first_issue.attributes.error}`));
+  const layout=el("div","split"), tree=el("section","card"), panel=el("section","card details");
+  const list=el("div","span-list"); tree.append(el("h2",null,"调用链"),list);
+  const treeRows=new Map(), levels=new Map();
+  const root=tr.spans[0], elapsed=Math.max(root.duration_ns ?? 0,1);
+  function showSpan(s){
+    for(const [sid,row] of treeRows) row.setAttribute("aria-pressed",String(sid===s.span_id));
+    const fields={...s.attributes,span_id:s.span_id,parent_span_id:s.parent_span_id};
+    panel.replaceChildren(el("h2",null,"节点明细"),el("h3","numbers",s.name),el("p","small",ms(s.duration_ns)),el("pre",null,pretty(fields)),detail("脱敏输入",tr.input),detail("结果与证据引用",tr.result));
+  }
+  for(const s of tr.spans){
+    const level=s.parent_span_id ? (levels.get(s.parent_span_id) ?? 0)+1 : 0; levels.set(s.span_id,level);
+    const style=s.attributes.status==="error"?"failed":s.attributes.status==="degraded"?"issue":"";
+    const item=el("button",`row ${style}`); item.type="button";
+    const name=el("span","name numbers",s.name); name.style.paddingLeft=`${Math.min(level,4)*.46}rem`;
+    const track=el("span","bar-track"), bar=el("span","bar");
+    bar.style.width=`${Math.min(100,100*(s.duration_ns ?? 0)/elapsed)}%`; track.append(bar);
+    item.append(name,track,el("span","duration numbers",ms(s.duration_ns))); item.addEventListener("click",()=>showSpan(s)); treeRows.set(s.span_id,item); list.append(item);
+  }
+  layout.append(tree,panel); content.append(head,layout); showSpan(tr.first_issue ?? root);
+  const journal=el("section","card"), eventList=el("ol","events");
+  for(const e of tr.events){const row=el("li"); row.append(el("span","numbers",String(e.seq)),el("span","numbers",e.event)); eventList.append(row);}
+  journal.append(el("h2","section-title","状态事件"),eventList); content.append(journal);
+  const passed=Object.values(report.checks).filter(Boolean).length;
+  document.getElementById("footer").textContent=`${passed}/${Object.keys(report.checks).length} 项验收通过 · 离线 Python 工作流 · 模型调用 ${tr.model_calls}`;
+}
+select(initial);
+</script>
+</body>
+</html>
